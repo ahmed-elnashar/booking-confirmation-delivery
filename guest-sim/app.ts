@@ -1,0 +1,122 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { verifyBody } from '../src/shared/signing';
+import type { GuestSimConfig } from './config';
+import { DeviceRegistry, type DeviceMode } from './devices';
+
+const modes = ['online', 'offline', 'flaky', 'lose-ack', 'slow-ack'] as const;
+const messageSchema = z.object({
+  messageId: z.string().min(1),
+  confirmationCode: z.string().min(1),
+  reservationId: z.string().min(1),
+  ackToken: z.string().min(1),
+  attempt: z.number().int().positive(),
+  sentAt: z.string(),
+});
+const modeSchema = z.object({
+  mode: z.enum(modes),
+  dropRate: z.number().min(0).max(1).optional(),
+  slowAckMs: z.number().int().min(0).optional(),
+});
+
+export function buildGuestSim(deps: {
+  config: GuestSimConfig;
+  fetchImpl?: typeof fetch;
+  random?: () => number;
+  logger?: boolean;
+}): FastifyInstance {
+  const app = Fastify({ logger: deps.logger ?? true });
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const random = deps.random ?? Math.random;
+  const registry = new DeviceRegistry();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => done(null, body));
+
+  app.post<{ Params: { guest: string } }>('/devices/:guest/inbox', async (request, reply) => {
+    const guest = request.params.guest;
+    const device = registry.get(guest);
+    if (device.mode === 'offline' || (device.mode === 'flaky' && random() < device.dropRate)) {
+      return reply.code(503).send({ error: 'device_unreachable' });
+    }
+
+    const rawBody = typeof request.body === 'string' ? request.body : '';
+    const signatureHeader = request.headers['x-signature'];
+    const signature = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+    if (!verifyBody(deps.config.webhookSecret, rawBody, signature)) {
+      return reply.code(401).send({ error: 'invalid_signature' });
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawBody) as unknown;
+    } catch {
+      return reply.code(401).send({ error: 'invalid_signature' });
+    }
+    const result = messageSchema.safeParse(parsed);
+    if (!result.success) return reply.code(400).send({ error: 'invalid_request' });
+
+    const message = result.data;
+    const received = registry.receive(guest, message);
+    reply.raw.once('finish', () => {
+      if (device.mode === 'online' || device.mode === 'flaky') {
+        void sendAck(guest, message.messageId, message.ackToken);
+      } else if (device.mode === 'slow-ack') {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          void sendAck(guest, message.messageId, message.ackToken);
+        }, device.slowAckMs);
+        timers.add(timer);
+      }
+    });
+    return reply.code(200).send({ received: true, duplicate: received.duplicate });
+  });
+
+  app.get('/devices', async () => ({ devices: registry.list() }));
+  app.get<{ Params: { guest: string } }>('/devices/:guest', async (request) => registry.get(request.params.guest));
+  app.put<{ Params: { guest: string } }>('/devices/:guest/mode', async (request, reply) => {
+    let body: unknown;
+    try {
+      body = typeof request.body === 'string' ? (JSON.parse(request.body) as unknown) : request.body;
+    } catch {
+      return reply.code(400).send({ error: 'invalid_request' });
+    }
+    const parsed = modeSchema.safeParse(body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const guest = request.params.guest;
+    const previousMode = registry.setMode(
+      guest,
+      parsed.data as { mode: DeviceMode; dropRate?: number; slowAckMs?: number },
+    );
+    const view = registry.get(guest);
+    if (previousMode === 'offline' && view.mode !== 'offline') {
+      reply.raw.once('finish', () => {
+        void fetchImpl(`${deps.config.serverBaseUrl}/devices/${encodeURIComponent(guest)}/online`, { method: 'POST' })
+          .then((response) => {
+            if (!response.ok) app.log.warn({ status: response.status, guest }, 'online notification failed');
+          })
+          .catch((err: unknown) => app.log.warn({ err, guest }, 'online notification failed'));
+      });
+    }
+    return reply.code(200).send(view);
+  });
+
+  async function sendAck(guest: string, messageId: string, ackToken: string): Promise<void> {
+    registry.countAck(guest, messageId);
+    try {
+      const response = await fetchImpl(`${deps.config.serverBaseUrl}/acks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId, ackToken }),
+      });
+      if (!response.ok) app.log.warn({ status: response.status, guest, messageId }, 'ack failed');
+    } catch (err) {
+      app.log.warn({ err, guest, messageId }, 'ack failed');
+    }
+  }
+
+  app.addHook('onClose', async () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  });
+  return app;
+}
