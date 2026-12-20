@@ -22,11 +22,14 @@ Request: `{ "reservationId": "R123", "guest": "ana@example.com" }`
 | Same reservationId and same guest again | `200` | same shape, `status` is `pending_delivery` or `delivered` |
 | Same reservationId, different guest | `409` | `{ "error": "reservation_conflict", "message" }` |
 | Bad input | `400` | `{ "error": "invalid_request", "message" }` |
+| Body larger than 1 MiB | `413` | `{ "error": "payload_too_large", "message" }` |
 | Content type is not JSON or text | `415` | `{ "error": "unsupported_media_type", "message" }` |
 | No free code after 10 tries | `503` | `{ "error": "code_generation_failed", "message" }` |
 
-"Same guest" for an email means equal ignoring case (`Ana@x.com` is `ana@x.com`). Any other contact
-must be equal exactly. The booking keeps the contact it was first made with.
+"Same guest" means equal ignoring case, after trimming: `Ana@x.com` is `ana@x.com`, and `ana silva`
+is `Ana Silva`. The booking keeps the contact it was first made with.
+
+Every error has the same shape, `{ "error", "message" }`, and keeps its real HTTP status.
 
 The confirmation code is **never** in any of these responses.
 
@@ -102,7 +105,9 @@ Body:
 ```
 
 - `messageId` is the same on every retry of the same booking. `attempt` and `sentAt` change.
-- `ackToken` is `hex HMAC-SHA256("ack:" + messageId, key ACK_SECRET)`. Only the server can make it.
+- `ackToken` is `hex HMAC-SHA256("ack:" + messageId, key ACK_SECRET)`. Only the server can make it,
+  and it only travels inside the message. So the server accepts an ack only for a message it sent,
+  from someone who received it. `ACK_SECRET` is not shared with the device.
 - A `2xx` answer means only that the network carried the message. It is **not** the ack.
 - Any other answer, or no answer inside `SEND_TIMEOUT_MS`, counts as a failed send.
 

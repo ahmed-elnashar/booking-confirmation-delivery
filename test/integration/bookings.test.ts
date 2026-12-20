@@ -104,25 +104,23 @@ describe('POST /bookings', () => {
     expect(await store.listDeliveries()).toHaveLength(1);
   });
 
-  it('an email guest matches ignoring case: a repeat with other capitals gives 200, not 409', async () => {
-    const { app: server, store } = app();
-    await postBooking(server, { reservationId: 'R1', guest: 'ana@example.com' });
+  it.each([
+    ['an email', 'ana@example.com', ' Ana@Example.COM '],
+    ['a name', 'Ana Silva', ' ana silva '],
+  ])(
+    'the guest matches ignoring case and outer spaces (%s): a repeat gives 200, not 409',
+    async (_kind, first, again) => {
+      const { app: server, store } = app();
+      await postBooking(server, { reservationId: 'R1', guest: first });
 
-    const res = await postBooking(server, { reservationId: 'R1', guest: ' Ana@Example.COM ' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().status).toBe('pending_delivery');
-    // The booking keeps the contact it was made with.
-    expect((await store.getByReservation('R1'))?.guest).toBe('ana@example.com');
-    expect(await store.listDeliveries()).toHaveLength(1);
-  });
-
-  it('a guest that is not an email must match exactly: other capitals give 409', async () => {
-    const { app: server } = app();
-    await postBooking(server, { reservationId: 'R1', guest: 'Ana Silva' });
-
-    expect((await postBooking(server, { reservationId: 'R1', guest: ' Ana Silva ' })).statusCode).toBe(200);
-    expect((await postBooking(server, { reservationId: 'R1', guest: 'ana silva' })).statusCode).toBe(409);
-  });
+      const res = await postBooking(server, { reservationId: 'R1', guest: again });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().status).toBe('pending_delivery');
+      // The booking keeps the contact it was made with.
+      expect((await store.getByReservation('R1'))?.guest).toBe(first);
+      expect(await store.listDeliveries()).toHaveLength(1);
+    },
+  );
 
   it('collision retry: a taken code is replaced by a free one, the first booking is unchanged', async () => {
     const generate = vi.fn(codes('aaaaa', 'aaaaa', 'bbbbb'));
@@ -263,6 +261,20 @@ describe('POST /bookings', () => {
     });
     expect(res.statusCode).toBe(415);
     expect(res.json()).toEqual({ error: 'unsupported_media_type', message: expect.any(String) });
+  });
+
+  it('a body that is too large gives 413 in the same error shape', async () => {
+    const { app: server, store } = app();
+    const res = await server.inject({
+      method: 'POST',
+      url: '/bookings',
+      headers: { 'content-type': 'application/json' },
+      // Fastify's default body limit is 1 MiB.
+      payload: JSON.stringify({ reservationId: 'R1', guest: 'a'.repeat(2 * 1024 * 1024) }),
+    });
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toEqual({ error: 'payload_too_large', message: expect.any(String) });
+    expect(await store.listDeliveries()).toEqual([]);
   });
 
   it('an unexpected store error gives 500 internal_error', async () => {

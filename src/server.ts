@@ -19,7 +19,14 @@ export interface ServerDeps {
 export function redactUrl(url: string): string {
   const queryStart = url.indexOf('?');
   const pathname = queryStart === -1 ? url : url.slice(0, queryStart);
-  const segment = pathname.slice(1);
+  let segment = pathname.slice(1);
+  // The router also accepts a percent-encoded code, and a trailing slash is one typo away.
+  if (segment.endsWith('/')) segment = segment.slice(0, -1);
+  try {
+    segment = decodeURIComponent(segment);
+  } catch {
+    // Not valid encoding, so it cannot reach the code route.
+  }
   if (!segment.includes('/') && CODE_PATTERN.test(segment.toLowerCase())) return '/[code]';
   return url;
 }
@@ -33,20 +40,25 @@ function serializeRequest(request: FastifyRequest) {
   };
 }
 
+const CLIENT_ERROR_NAMES: Record<number, string> = {
+  400: 'invalid_request',
+  413: 'payload_too_large',
+  415: 'unsupported_media_type',
+};
+
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const app = Fastify({
     logger: (deps.logger ?? true) ? { serializers: { req: serializeRequest } } : false,
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    // One error shape on purpose, `{ error, message }`, but the real status is kept so a client can
+    // tell bad JSON (400) from a body that is too large (413) or a wrong content type (415).
     const status = error.statusCode ?? 500;
-    if (status === 415) {
-      return reply.code(415).send({ error: 'unsupported_media_type', message: error.message });
-    }
-    // One error shape on purpose: Fastify's other client errors (bad JSON, empty body, body too
-    // large) are all "bad input" in the protocol.
     if (status >= 400 && status < 500) {
-      return reply.code(400).send({ error: 'invalid_request', message: error.message });
+      return reply
+        .code(status)
+        .send({ error: CLIENT_ERROR_NAMES[status] ?? 'invalid_request', message: error.message });
     }
     request.log.error({ err: error }, 'unhandled error');
     return reply.code(500).send({ error: 'internal_error' });

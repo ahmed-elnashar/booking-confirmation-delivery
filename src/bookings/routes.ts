@@ -35,12 +35,12 @@ export function maskGuest(guest: string): string {
 }
 
 /**
- * Is this the same guest? Emails match ignoring case (Ana@x.com is ana@x.com), so a repeat with
- * other capitals is not answered with a conflict. Any other contact must match exactly.
+ * Is this the same guest? Compared ignoring case, for emails and for any other contact, so a repeat
+ * with other capitals (Ana@x.com, or "ana silva" for "Ana Silva") is not answered with a conflict.
+ * Both sides are already trimmed.
  */
 export function sameGuest(a: string, b: string): boolean {
-  const normalize = (guest: string) => (guest.includes('@') ? guest.toLowerCase() : guest);
-  return normalize(a) === normalize(b);
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 function bookingAccepted(reservationId: string, status: 'pending_delivery' | 'delivered') {
