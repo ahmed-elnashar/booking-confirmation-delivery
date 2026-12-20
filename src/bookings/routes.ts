@@ -34,6 +34,15 @@ export function maskGuest(guest: string): string {
   return `${first}***${domain}`;
 }
 
+/**
+ * Is this the same guest? Emails match ignoring case (Ana@x.com is ana@x.com), so a repeat with
+ * other capitals is not answered with a conflict. Any other contact must match exactly.
+ */
+export function sameGuest(a: string, b: string): boolean {
+  const normalize = (guest: string) => (guest.includes('@') ? guest.toLowerCase() : guest);
+  return normalize(a) === normalize(b);
+}
+
 function bookingAccepted(reservationId: string, status: 'pending_delivery' | 'delivered') {
   // Built field by field on purpose: the confirmation code must never be in this body.
   return { reservationId, status, links: { delivery: `/bookings/${reservationId}/delivery` } };
@@ -42,7 +51,7 @@ function bookingAccepted(reservationId: string, status: 'pending_delivery' | 'de
 export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (app, { store, generateCode, now }) => {
   /** Answer for a reservation that already has a booking: a repeat (200) or a conflict (409). */
   async function answerExisting(reply: FastifyReply, existing: Booking, guest: string) {
-    if (existing.guest !== guest) {
+    if (!sameGuest(existing.guest, guest)) {
       return reply.code(409).send({
         error: 'reservation_conflict',
         message: 'This reservation already has a booking for another guest',

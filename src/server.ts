@@ -39,9 +39,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
-    // Fastify's own client errors (bad JSON, empty body, wrong content type, body too large) are all
-    // "bad input" in the protocol.
     const status = error.statusCode ?? 500;
+    if (status === 415) {
+      return reply.code(415).send({ error: 'unsupported_media_type', message: error.message });
+    }
+    // One error shape on purpose: Fastify's other client errors (bad JSON, empty body, body too
+    // large) are all "bad input" in the protocol.
     if (status >= 400 && status < 500) {
       return reply.code(400).send({ error: 'invalid_request', message: error.message });
     }

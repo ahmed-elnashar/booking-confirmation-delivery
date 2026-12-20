@@ -22,7 +22,11 @@ Request: `{ "reservationId": "R123", "guest": "ana@example.com" }`
 | Same reservationId and same guest again | `200` | same shape, `status` is `pending_delivery` or `delivered` |
 | Same reservationId, different guest | `409` | `{ "error": "reservation_conflict", "message" }` |
 | Bad input | `400` | `{ "error": "invalid_request", "message" }` |
+| Content type is not JSON or text | `415` | `{ "error": "unsupported_media_type", "message" }` |
 | No free code after 10 tries | `503` | `{ "error": "code_generation_failed", "message" }` |
+
+"Same guest" for an email means equal ignoring case (`Ana@x.com` is `ana@x.com`). Any other contact
+must be equal exactly. The booking keeps the contact it was first made with.
 
 The confirmation code is **never** in any of these responses.
 
@@ -123,7 +127,8 @@ PENDING --late ack--> DELIVERED
 When a message arrives at `POST /devices/:guest/inbox`:
 
 1. If the device is unreachable right now (`offline`, or `flaky` and this request is dropped): `503`.
-   Nothing is checked or stored, like a phone that is switched off.
+   Nothing is checked or stored, like a phone that is switched off. This simulates a device that
+   cannot be reached, it is not an auth decision, so it comes before the signature check.
 2. Bad or missing signature: `401`, nothing is stored.
 3. Then the device mode decides:
 

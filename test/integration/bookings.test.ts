@@ -104,6 +104,26 @@ describe('POST /bookings', () => {
     expect(await store.listDeliveries()).toHaveLength(1);
   });
 
+  it('an email guest matches ignoring case: a repeat with other capitals gives 200, not 409', async () => {
+    const { app: server, store } = app();
+    await postBooking(server, { reservationId: 'R1', guest: 'ana@example.com' });
+
+    const res = await postBooking(server, { reservationId: 'R1', guest: ' Ana@Example.COM ' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('pending_delivery');
+    // The booking keeps the contact it was made with.
+    expect((await store.getByReservation('R1'))?.guest).toBe('ana@example.com');
+    expect(await store.listDeliveries()).toHaveLength(1);
+  });
+
+  it('a guest that is not an email must match exactly: other capitals give 409', async () => {
+    const { app: server } = app();
+    await postBooking(server, { reservationId: 'R1', guest: 'Ana Silva' });
+
+    expect((await postBooking(server, { reservationId: 'R1', guest: ' Ana Silva ' })).statusCode).toBe(200);
+    expect((await postBooking(server, { reservationId: 'R1', guest: 'ana silva' })).statusCode).toBe(409);
+  });
+
   it('collision retry: a taken code is replaced by a free one, the first booking is unchanged', async () => {
     const generate = vi.fn(codes('aaaaa', 'aaaaa', 'bbbbb'));
     const { app: server, store } = app({ generateCode: generate });
@@ -220,7 +240,6 @@ describe('POST /bookings', () => {
       ['malformed JSON', 'application/json', '{"reservationId": '],
       ['empty JSON body', 'application/json', ''],
       ['plain text body', 'text/plain', 'hello'],
-      ['unsupported content type', 'application/xml', '<a/>'],
     ])('%s', async (_name, contentType, payload) => {
       const { app: server } = app();
       const res = await server.inject({
@@ -232,6 +251,18 @@ describe('POST /bookings', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toEqual({ error: 'invalid_request', message: expect.any(String) });
     });
+  });
+
+  it('an unsupported content type gives 415', async () => {
+    const { app: server } = app();
+    const res = await server.inject({
+      method: 'POST',
+      url: '/bookings',
+      headers: { 'content-type': 'application/xml' },
+      payload: '<a/>',
+    });
+    expect(res.statusCode).toBe(415);
+    expect(res.json()).toEqual({ error: 'unsupported_media_type', message: expect.any(String) });
   });
 
   it('an unexpected store error gives 500 internal_error', async () => {
