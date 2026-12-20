@@ -93,8 +93,10 @@ A late ack (the retry timer already fired) is accepted like any other.
 
 ### POST /devices/:guest/online
 
-Called by the device when it comes back online. Every PENDING delivery of that guest becomes due
-now, so it does not wait for the rest of its backoff.
+Called by the device when it comes back online. Every `PENDING` delivery of that guest becomes due
+now, so it does not wait for the rest of its backoff. For a delivery of that guest with a send open
+(`IN_FLIGHT`), the server remembers the call: if that send fails or gets no ack, the retry is due at
+once instead of after a backoff. This happens one time, a later failed send backs off as usual.
 
 Request: `{ "guest": "ana@example.com", "sentAt": "2026-12-20T17:00:00.000Z" }`
 

@@ -7,6 +7,7 @@ import { addDelivery, testConfig } from './delivery-fixtures';
 const START = Date.parse('2026-12-20T17:00:00.000Z');
 // random() is 0.5, so every backoff is half its ceiling: 250 ms after the first send.
 const FIRST_BACKOFF = 250;
+const SECOND_BACKOFF = 500;
 
 interface SentMessage {
   messageId: string;
@@ -80,6 +81,12 @@ afterEach(async () => {
   await Promise.all(dispatchers.splice(0).map((d) => d.stop()));
   vi.restoreAllMocks();
 });
+
+/** The write the online route makes for a send that is open: it marks that exact attempt. */
+async function markOnline(store: MemoryStore, messageId: string, at: number) {
+  const read = (await store.getDelivery(messageId))!;
+  return store.updateDelivery(messageId, { states: ['IN_FLIGHT'], attempts: read.attempts }, () => ({ wokenAt: at }));
+}
 
 async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -280,6 +287,64 @@ describe('dispatcher tick()', () => {
         [2, 'accepted'],
       ]),
     );
+  });
+
+  it('online during a send that then fails: the retry is due at once, one time only', async () => {
+    const first = deferred<Response>();
+    const t = setup({ answer: (m) => (m.attempt === 1 ? first.promise : new Response(null, { status: 503 })) });
+    await addDelivery(t.store, 1);
+
+    await t.dispatcher.tick(); // attempt 1, still open
+    t.advance(100);
+    expect(await markOnline(t.store, 'msg-1', t.now())).not.toBeNull();
+    first.resolve(new Response(null, { status: 503 }));
+    await t.dispatcher.stop();
+
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      state: 'PENDING',
+      attempts: 1,
+      nextAttemptAt: t.now(),
+      wokenAt: null,
+    });
+    expect(t.logs.at(-1)!.obj).toMatchObject({ delayMs: 0 });
+
+    // Due now, so a tick at the same time sends again. No new online call: this failure backs off.
+    await t.tickAndSettle();
+    expect(t.sent.map((m) => m.attempt)).toEqual([1, 2]);
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      state: 'PENDING',
+      attempts: 2,
+      nextAttemptAt: t.now() + SECOND_BACKOFF,
+      wokenAt: null,
+    });
+  });
+
+  it('online while waiting for the ack: when the lease runs out the retry is due at once, one time only', async () => {
+    const t = setup({ answer: status(200) });
+    await addDelivery(t.store, 1);
+    await t.tickAndSettle(); // attempt 1 accepted, the ack never comes
+
+    t.advance(1_000);
+    expect(await markOnline(t.store, 'msg-1', t.now())).not.toBeNull();
+    t.advance(2_000);
+    // The sweep makes it due now, so the claim in the same tick sends it again.
+    await t.tickAndSettle();
+    expect(t.sent.map((m) => m.attempt)).toEqual([1, 2]);
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({ state: 'IN_FLIGHT', attempts: 2, wokenAt: null });
+    expect(t.logs).toEqual([
+      expect.objectContaining({ msg: 'ack timeout, retry scheduled', obj: expect.objectContaining({ delayMs: 0 }) }),
+    ]);
+
+    // No new online call: this lease runs out into the normal backoff.
+    t.advance(3_000);
+    await t.tickAndSettle();
+    expect(t.sent).toHaveLength(2);
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      state: 'PENDING',
+      attempts: 2,
+      nextAttemptAt: t.now() + SECOND_BACKOFF,
+      wokenAt: null,
+    });
   });
 
   it(`history keeps only the last ${HISTORY_LIMIT} attempts`, async () => {

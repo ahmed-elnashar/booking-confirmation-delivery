@@ -38,6 +38,7 @@ export const ackRoutes: FastifyPluginAsync<AckRoutesOptions> = async (app, { sto
       deliveredAt: new Date(now()).toISOString(),
       leaseUntil: null,
       stuck: false,
+      wokenAt: null,
     }));
     // Null means it was already DELIVERED (deliveries are never deleted): a repeat ack, same answer.
     if (delivered) {
