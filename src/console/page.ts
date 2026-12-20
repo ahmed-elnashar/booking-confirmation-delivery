@@ -135,22 +135,29 @@ export const consolePage = `<!doctype html>
         for (let i = 0; i < 5; i++) $('e' + i).classList.toggle('active', i === edge);
       }
 
+      // One poller and one stream, however often Connect is pressed.
+      let pollTimer = null;
+      let streamAbort = null;
       $('connect').addEventListener('click', async () => {
-        token = $('token').value;
+        const candidate = $('token').value;
         $('token').value = '';
         try {
-          const response = await opsFetch('/ops/deliveries?all=true&limit=1');
+          const response = await fetch('/ops/deliveries?all=true&limit=1', { headers: { 'x-ops-token': candidate } });
           if (!response.ok) throw new Error(response.status === 503 ? 'ops routes are off' : 'wrong token');
         } catch (err) {
-          token = '';
-          $('status').textContent = 'Could not connect: ' + err.message;
+          // The token in use is only replaced by one that works, so a mistyped token on a second
+          // try does not break a session that is running.
+          $('status').textContent = 'Could not connect: ' + err.message + (token ? '. The earlier connection is kept.' : '');
           $('status').classList.add('error');
           return;
         }
+        token = candidate;
         $('status').textContent = 'Connected.';
         $('status').classList.remove('error');
         $('app').hidden = false;
-        setInterval(poll, 1000);
+        if (pollTimer !== null) clearInterval(pollTimer);
+        if (streamAbort) streamAbort.abort();
+        pollTimer = setInterval(poll, 1000);
         poll();
         stream();
       });
@@ -286,8 +293,12 @@ export const consolePage = `<!doctype html>
       let streaming = false;
       const lines = [];
       async function stream() {
+        const abort = new AbortController();
+        streamAbort = abort;
+        // A new stream starts with the server's whole buffer again, so start the panel empty.
+        lines.length = 0;
         try {
-          const response = await opsFetch('/ops/events');
+          const response = await opsFetch('/ops/events', { signal: abort.signal });
           if (!response.ok || !response.body) throw new Error('no stream');
           streaming = true;
           $('stream').textContent = '(live)';
@@ -307,6 +318,8 @@ export const consolePage = `<!doctype html>
         } catch {
           // Fall through to polling.
         }
+        // Replaced by a newer stream: that one owns the label now.
+        if (streamAbort !== abort) return;
         streaming = false;
         $('stream').textContent = '(polling)';
       }
