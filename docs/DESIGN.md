@@ -1,7 +1,7 @@
 # Design
 
 The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 15 came with
-the extras rounds after `v1.0`.
+the extras rounds after `v1.0`, and 16 with the last review.
 
 ## The two processes
 
@@ -16,14 +16,15 @@ sequenceDiagram
     S->>F: createBooking(booking, delivery) in one write
     S-->>C: 202, no code in the body
     loop every TICK_MS, until acked
+        S->>F: sweep: IN_FLIGHT with a lease that is over -> PENDING, with a backoff
         S->>F: claimDue: PENDING -> IN_FLIGHT, lease
         S->>D: signed POST /devices/:guest/inbox { messageId, confirmationCode, ackToken, ... }
         D-->>S: 2xx (only "the network carried it")
     end
     D->>S: POST /acks { messageId, ackToken }
     S->>F: PENDING or IN_FLIGHT -> DELIVERED
-    C->>S: GET /a2b34
-    S-->>C: 200 booking details
+    D->>S: GET /a2b34 (the guest, who has the code)
+    S-->>D: 200 booking details
 ```
 
 ## Delivery states
@@ -46,8 +47,9 @@ serialized write. With async I/O, "look it up, then insert" in the route is a ra
 can both see "free". The route only retries with a new code when the store says `code_taken`.
 
 **2. The booking and its delivery job are one write.**
-There is no moment where a booking exists without a delivery job. A crash right after the POST
-cannot lose a confirmation.
+There is no moment where a booking exists without a delivery job. A crash of the process right
+after the POST cannot lose a confirmation. (A power cut can lose the last write of the file store:
+the folder is not synced after the rename. README, NOT BUILT.)
 
 **3. A 2xx from the device is not the ack.**
 A 2xx only says the network carried the message. The device acks with a separate call that carries
@@ -57,19 +59,27 @@ a token only the server can make. Only that call marks the delivery `DELIVERED`.
 Over a network that loses messages, the server cannot send exactly once: if the ack is lost, it
 cannot know the device has the message, and it must send again. So the server sends at least once,
 always with the same `messageId`, and the device drops a `messageId` it already has (and acks it
-again). The guest sees each confirmation once. The server does its part too: it stops at the first
-ack, it never has two sends open for one message, and one reservation gets one delivery.
+again). The guest sees each confirmation once, as long as the device remembers the ids it has seen
+(the simulator keeps them in memory). The server does its part too: it stops at the first ack, one
+reservation gets one delivery, and a retry starts only after the lease of the send before it has
+ended. That lease is counted from the claim, and the send goes out a moment later. So if the store
+is ever slower than the gap between the two timeouts, a retry can start while a slow send is still
+open. That is one more copy on the wire, and the device drops it.
 
 **5. Retries: lease, backoff, never give up.**
 A claimed delivery has a lease (`ACK_TIMEOUT_MS`). If no ack comes before it ends, the next tick
-puts it back to `PENDING` with a wait that grows (exponential, random "full jitter", capped). There
-is no last attempt. After `ALERT_AFTER_ATTEMPTS` the delivery is flagged `stuck`, logged once and
-counted in `/metrics`, so a person can step in.
+puts it back to `PENDING` with a random wait between 0 and a limit that doubles with every attempt
+up to a cap ("full jitter"). There is no last attempt. After `ALERT_AFTER_ATTEMPTS` the delivery is
+flagged `stuck`, logged once and counted in `/metrics`, so a person can step in. The ack clears the
+flag. The price of "never give up": a contact that is dead forever is retried forever, at most once
+per cap. There is no maximum age and no dead-letter list yet.
 
 **6. Every state change is a compare-and-set.**
 The dispatcher, the ack route and the "device is online" route can all touch the same delivery.
-Each one says what state it expects, and the store changes nothing if that is no longer true. So a
-slow send that fails late cannot undo an ack that already arrived.
+Each write is one step inside the store and decides on the state it finds there. Most say which
+state they expect, and the store changes nothing if that is no longer true. The write after a send
+always adds the attempt to the history, but it reschedules only if the delivery is still that same
+open send. So a slow send that fails late cannot undo an ack that already arrived.
 
 **7. A restart needs no special code.**
 All state is in the store. A delivery that was `IN_FLIGHT` when the process died still has its
@@ -93,8 +103,9 @@ message. Calling it ten times is safe. The list next to it shows no code and a m
 **11. The lookup limit counts wrong guesses, not requests.**
 There are 60 million codes and `GET /:code` is public. An address that asks for 10 unknown codes in
 a minute gets `429` on every lookup until the minute ends, also for a right code, or the scan would
-just go on. A lookup that finds a booking never counts, so a guest with the right code is never
-slowed down. A badly formed code does not count either: it can never hit, and a browser's
+just go on. A lookup that finds a booking never counts, so a right code is never held against
+anyone. (A guest can still get `429` while their address is blocked by someone else's guesses, for
+example on a shared Wi-Fi: README, NOT BUILT.) A badly formed code does not count either: it can never hit, and a browser's
 `/favicon.ico` request looks like one.
 
 **12. The books can be checked.**
@@ -111,24 +122,54 @@ gets no ack, the retry goes out at once and the mark is gone. One early retry pe
 normal backoff again, so a device that keeps failing cannot turn this into a tight loop.
 
 **14. The store is an interface, and Postgres proves it.**
-Everything talks to `Store`: seven methods, each one atomic. The file store keeps that promise with
+Everything talks to `Store`: eight methods and `close`, each one atomic. The file store keeps that promise with
 one in-process queue and a whole-file rewrite, which is honest for "no database" and wrong for more
 than one process. `PgStore` keeps the same promise with the database: unique constraints for "one
 booking per code" and "one per reservation", booking and delivery in one transaction, the claim as
-one `UPDATE ... FOR UPDATE SKIP LOCKED`, and the compare-and-set under a row lock. No other file
-changed to add it, and the same contract tests run against all three stores. With it, two server
-processes share one database and a message is still sent once (QA scenario S15).
+one `UPDATE ... FOR UPDATE SKIP LOCKED`, and the compare-and-set under a row lock. No route and no
+line of the dispatcher changed to add it, and the same contract tests run against all three stores.
+With it, two server processes share one database and a delivery is never claimed by both (QA
+scenario S15). The `pg` package is an optional dependency and is loaded only with `STORE=pg`.
+
+One choice here is weak, and I know it: inside one process `PgStore` still runs one call at a time.
+I kept the queue so that all three stores pass the same contract tests unchanged: a call that
+starts later sees a call that started earlier, even when the caller did not wait for it. I expect
+correctness to hold without it, because the row locks and the constraints carry it, but I did not
+test that. The cost is one query at a time per process, so one slow query holds up the dispatcher
+and every route. With a real pool, removing that queue is the first change I would make.
 
 **15. The console adds no second source of truth.**
 The page reads what already exists: counts from `/metrics`, deliveries from the ops routes. The
-live log is the server's own log, teed into a ring buffer of 200 events. An event is built from a
-log record by copying a fixed list of fields by name, and its URL goes through the same redaction
-as the request log. So the stream cannot carry more than the log does, and a field that some later
-log line adds (a code, a contact) is dropped, not shown. The page reads the stream with `fetch`
+live log is the server's own log, teed into a ring buffer of 200 events, without the read-only
+calls that the page itself makes every second (`/metrics`, `/health`, `/console`, `GET /ops/*`):
+they would push everything else out. An event is built from a log record by copying a fixed list
+of fields by name, and its URL goes through the same redaction as the request log. So the stream
+cannot carry more than the log does, and a field that some later log line adds (a code, a contact)
+is dropped, not shown. The message text of a line is copied as it is, so the list protects fields,
+not free text: a log line must never put a code or a contact into its message. The page reads the stream with `fetch`
 and not with `EventSource`, because `EventSource` cannot send a header and a token in the URL
 would be logged.
 
+**16. The server does not start with secrets everyone knows.**
+The repo is public, so a default secret is no secret. With a default `ACK_SECRET`, anyone who knows
+a reservation id could read the message id from the public timeline, make the ack token, and mark
+the delivery `DELIVERED` with no send at all. The last review found this and I ran it against a
+real server before believing it. So the server and the simulator exit at start unless
+`WEBHOOK_SECRET`, `ACK_SECRET` and `OPS_TOKEN` are set. `DEV_SECRETS=1` is the one explicit switch
+that allows the known demo values, for a run on your own machine. The tests, the demo, the chaos
+run and Docker make random secrets of their own.
+
 ## What this does not handle
 
-With the default file store: one server process only, and every store write is O(n). With both
-stores: a lookup limit that is per IP and in memory. The README lists these under NOT BUILT with what I would do about each.
+- With the default file store: one server process only, and every store write saves the whole file.
+- With both stores: each tick reads every delivery to find the leases that are over, and so does
+  `/metrics`.
+- With Postgres: inside one process the store runs one call at a time (decision 14).
+- Deliveries are never deleted. There is no maximum age and no dead-letter list.
+- A tick can start up to `CLAIM_BATCH` sends, and nothing caps how many sends are open at once.
+- The lookup limit is per IP and in memory. At 10,000 addresses it drops the oldest ones, blocked
+  ones included.
+- A booking made while the server is shutting down is saved, and sent at the next start.
+- One webhook secret is shared by every device and both directions.
+
+The README lists most of these under NOT BUILT with what I would do about each.

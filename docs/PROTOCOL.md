@@ -70,10 +70,12 @@ The delivery timeline of one booking. `404` if the reservation is unknown.
 `200`: `{ "reservationId", "messageId", "status", "attempts", "stuck", "createdAt", "deliveredAt",
 "nextAttemptAt", "history": [ { "attempt", "sentAt", "outcome", "httpStatus", "latencyMs", "error" } ] }`
 
-All times are ISO 8601 strings. `nextAttemptAt` is `null` once the delivery is DELIVERED.
+All times are ISO 8601 strings. `nextAttemptAt` is `null` once the delivery is DELIVERED. `history`
+holds the last 50 attempts: retries never stop, so the list is capped.
 
-The confirmation code is **not** in this response. Whoever made the booking can read this, and the
-code must only reach the guest.
+The confirmation code is **not** in this response. The route has no access check: whoever knows the
+reservation id can read it, which in practice is the system that made the booking. The code must
+only reach the guest.
 
 ### POST /acks
 
@@ -125,11 +127,13 @@ nothing extra.
 
 ### Ops routes: GET /ops/deliveries and POST /ops/deliveries/:messageId/resend
 
-For a person on call. Both want the header `x-ops-token: <OPS_TOKEN>`.
+For a person on call. Both want the header `x-ops-token: <OPS_TOKEN>`. The server does not start
+without `OPS_TOKEN` (see "Secrets" below), so the first row only happens when the server is built
+in code with an empty token, as some tests do.
 
 | Case | Status | Body |
 |---|---|---|
-| `OPS_TOKEN` is not set on the server | `503` | `{ "error": "ops_disabled", "message" }` |
+| The server has an empty ops token | `503` | `{ "error": "ops_disabled", "message" }` |
 | Header missing or wrong | `401` | `{ "error": "invalid_ops_token", "message" }` |
 
 The token check comes before anything else, also before the store is read.
@@ -228,6 +232,20 @@ Body:
 - A `2xx` answer means only that the network carried the message. It is **not** the ack.
 - Any other answer, or no answer inside `SEND_TIMEOUT_MS`, counts as a failed send.
 
+### Secrets
+
+| Variable | Used for |
+|---|---|
+| `WEBHOOK_SECRET` | Signs the server's messages to a device and the device's "I am online" call. The server and the simulator must have the same value. |
+| `ACK_SECRET` | Makes the ack token. Only the server has it. |
+| `OPS_TOKEN` | The `x-ops-token` header of the ops routes and the console. |
+
+The server exits at start if one of the three is missing, and the simulator if `WEBHOOK_SECRET` is
+missing. `DEV_SECRETS=1` allows the known demo values (`dev-webhook-secret`, `dev-ack-secret`,
+`dev-ops-token`) for a run on one machine. Without that flag those three values are refused too.
+One `WEBHOOK_SECRET` is shared by every device and both directions, and a signed call carries no
+check of its age (README, NOT BUILT).
+
 ## 3. Delivery states
 
 ```
@@ -242,7 +260,7 @@ PENDING --late ack--> DELIVERED
 - Backoff with full jitter: the wait is a random value between 0 and
   `min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2^(attempts - 1))`.
 - The server never gives up. After `ALERT_AFTER_ATTEMPTS` sends the delivery is flagged `stuck`
-  and a warning is logged, and the retries go on.
+  and a warning is logged, and the retries go on. The ack clears the flag.
 
 ### Shutdown
 
@@ -282,6 +300,14 @@ When a message arrives at `POST /devices/:guest/inbox`:
 
 So: `received` = every arrival that was stored or matched a stored message, `displayed` = unique
 messages. The guest "sees" a confirmation exactly once when `displayed` counts it once.
+
+A device must remember the `messageId`s it has seen for as long as the server may retry. The
+simulator keeps them in memory only, so a restart of the simulator forgets them. A message that is
+not valid JSON with the fields above is answered `400` after the signature check.
+
+The simulator also serves a small demo page (`GET /`), its settings (`GET /ui-config`) and
+`POST /demo/bookings`, which passes a booking on to the server's `POST /bookings` so the page needs
+no cross-origin call. None of the three has an access check: the simulator is a test tool.
 
 ### Device control API (used by tests, the demo and the UI)
 
