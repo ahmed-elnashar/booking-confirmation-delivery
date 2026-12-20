@@ -11,6 +11,9 @@ export interface FileStoreOptions {
 /**
  * MemoryStore that saves the whole state to a JSON file after every write. The data set is small
  * (one record per booking), so rewriting the file each time is simpler than any partial format.
+ *
+ * One process per file. Two processes on the same file would each save their own copy and overwrite
+ * the other's bookings. Running more than one instance needs a real database (see README, NOT BUILT).
  */
 export class FileStore extends MemoryStore {
   private readonly file: string;

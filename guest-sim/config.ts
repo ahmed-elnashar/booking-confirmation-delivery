@@ -1,13 +1,17 @@
+import { readNumber, readString, type Env } from '../src/shared/env';
+
 export interface GuestSimConfig {
   port: number;
   serverBaseUrl: string;
   webhookSecret: string;
 }
 
-export function loadGuestSimConfig(env = process.env): GuestSimConfig {
+// Same readers as the server: with one shared env file, a blank or padded WEBHOOK_SECRET must give
+// both processes the same key, or every message would be rejected.
+export function loadGuestSimConfig(env: Env = process.env): GuestSimConfig {
   return {
-    port: Number(env.GUEST_PORT ?? 4000),
-    serverBaseUrl: env.SERVER_BASE_URL ?? 'http://localhost:3000',
-    webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
+    port: readNumber(env, 'GUEST_PORT', 4000, { integer: true }),
+    serverBaseUrl: readString(env, 'SERVER_BASE_URL', 'http://localhost:3000'),
+    webhookSecret: readString(env, 'WEBHOOK_SECRET', 'dev-webhook-secret'),
   };
 }

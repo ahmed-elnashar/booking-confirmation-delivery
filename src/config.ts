@@ -1,29 +1,5 @@
+import { readNumber, readString, type Env } from './shared/env';
 import type { Config } from './types';
-
-type Env = NodeJS.ProcessEnv;
-
-// An empty value counts as unset, so `PORT=` does not silently become port 0.
-function readString(env: Env, name: string, fallback: string): string {
-  const raw = env[name]?.trim();
-  return raw ? raw : fallback;
-}
-
-function readNumber(
-  env: Env,
-  name: string,
-  fallback: number,
-  options: { integer?: boolean; min?: number } = {},
-): number {
-  const raw = env[name]?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  const min = options.min ?? 0;
-  if (!Number.isFinite(value) || value < min || (options.integer && !Number.isInteger(value))) {
-    const kind = options.integer ? 'an integer' : 'a number';
-    throw new Error(`${name} must be ${kind} >= ${min}, got "${raw}"`);
-  }
-  return value;
-}
 
 function readStoreKind(env: Env): Config['store'] {
   const value = readString(env, 'STORE', 'file');

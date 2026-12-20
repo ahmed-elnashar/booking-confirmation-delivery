@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildGuestSim } from '../../guest-sim/app';
 import { loadGuestSimConfig } from '../../guest-sim/config';
+import { loadConfig } from '../../src/config';
 import { signBody } from '../../src/shared/signing';
 
 const config = { port: 4000, serverBaseUrl: 'http://server.test', webhookSecret: 'secret' };
@@ -218,6 +219,14 @@ describe('guest-sim', () => {
     await app.close();
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(count).toBe(0);
+  });
+
+  it('reads a blank or padded WEBHOOK_SECRET the same way the server does', () => {
+    for (const value of ['', '   ', ' shared ']) {
+      const env = { WEBHOOK_SECRET: value };
+      expect(loadGuestSimConfig(env).webhookSecret).toBe(loadConfig(env).webhookSecret);
+    }
+    expect(loadGuestSimConfig({ GUEST_PORT: '' }).port).toBe(4000);
   });
 
   it('loads config defaults and overrides', () => {
