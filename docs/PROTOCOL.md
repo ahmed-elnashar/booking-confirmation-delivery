@@ -71,7 +71,7 @@ Request: `{ "messageId": "...", "ackToken": "..." }`
 | Token is right, delivery was already DELIVERED | `204`, nothing changes |
 | Token is wrong or missing | `401` `{ "error": "invalid_ack_token" }` |
 | Token is right but the message is unknown | `404` `{ "error": "not_found" }` |
-| Bad body | `400` `{ "error": "invalid_request" }` |
+| Bad body | `400` `{ "error": "invalid_request", "message" }` |
 
 A late ack (the retry timer already fired) is accepted like any other.
 
@@ -79,6 +79,9 @@ A late ack (the retry timer already fired) is accepted like any other.
 
 Called by the device when it comes back online. Every PENDING delivery of that guest becomes due
 now, so it does not wait for the rest of its backoff. Always `204`.
+
+This call is not signed. The worst a stranger can do with it is cause an early retry, and the device
+drops repeats, so the guest sees nothing extra.
 
 ### GET /health and GET /metrics
 
