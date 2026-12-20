@@ -11,6 +11,7 @@ Only active time counts. Breaks between sessions are not in the total.
 |---|---|---|---|
 | Before 1 | 2026-12-20 17:43 | 18:52 | about 70 |
 | 1 | 2026-12-20 19:04 | 21:02 | 116 |
+| 2 | 2026-12-20 21:10 | | |
 | Total | | | about 186 |
 
 ## Phases inside the sessions
@@ -31,6 +32,8 @@ Only active time counts. Breaks between sessions are not in the total.
 | 1 | Checkpoint: Ahmed reads PR 3 and the README; meanwhile a fresh clone test of HOW TO RUN | 2026-12-20 20:49 | 20:52 | 3 |
 | 1 | PR 3 merged, PR 4 (docs) opened, review (no findings), CI green | 2026-12-20 20:52 | 20:55 | 3 |
 | 1 | Checkpoint: Ahmed reads the README, the design page, the QA page and the defense notes; meanwhile a fresh clone from GitHub runs HOW TO RUN | 2026-12-20 20:55 | 21:02 | 7 |
+| 2 | Extras round: contract for ops routes, lookup limit, chaos and reconcile scripts; three briefs; three worktrees | 2026-12-20 21:10 | 21:13 | 3 |
+| 2 | Lanes F (ops routes), G (lookup limit), H (chaos, reconcile) run in parallel; meanwhile two new QA scenarios (S12, S13) | 2026-12-20 21:13 | | |
 
 Before session 1: reading the brief and writing the plan, 17:43 to 18:52, about 70 minutes. These
 two times come from the timestamps of the email and of the plan file, not from `date`.

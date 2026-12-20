@@ -7,6 +7,8 @@ services:
     environment:
       PORT: '3000'
       GUEST_BASE_URL: http://guest-sim:4000
+      # Turns on the /ops routes. A demo value: set a real secret anywhere else.
+      OPS_TOKEN: dev-ops-token
     volumes:
       # The file store lives here, so bookings and pending deliveries survive a restart.
       - server-data:/app/data
