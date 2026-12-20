@@ -11,8 +11,8 @@ Only active time counts. Breaks between sessions are not in the total.
 |---|---|---|---|
 | Before 1 (reading the brief) | | | about 5 |
 | 1 | 2026-12-20 19:04 | 21:02 | 116 |
-| 2 | 2026-12-20 21:10 | 22:34 | 84 |
-| Total | | | about 205 |
+| 2 | 2026-12-20 21:10 | 22:38 | 88 |
+| Total | | | about 209 |
 
 ## Phases inside the sessions
 
@@ -39,10 +39,17 @@ Only active time counts. Breaks between sessions are not in the total.
 | 2 | Second extras round: lanes I (metrics), J (gap fix), K (Postgres) in parallel; review of each diff; first real run of the Postgres store and one fix; scenarios S14 and S15; chaos on both stores; all 15 scenarios; Docker on both stores; CI guard; documents | 2026-12-20 21:40 | 22:01 | 21 |
 | 2 | PR 6 opened, CI with Postgres (none skipped), review round 1 and its fix. The ops console: brief, lane L, first real run and the leak fix, three browser passes with fixes between them, all 15 scenarios again, documents | 2026-12-20 22:01 | 22:24 | 23 |
 | 2 | Review round 2 on PR 6 and its fix (Connect pressed twice), browser pass 4, all 15 scenarios on the final code, final documents | 2026-12-20 22:24 | 22:34 | 10 |
+| 2 | Merge of PR 6, check on a fresh clone from GitHub, tag `v1.2` (the first minute was the wait for CI) | 2026-12-20 22:34 | 22:38 | 4 |
 
 Before session 1: reading the brief, about 5 minutes (Ahmed's estimate, not from `date`). The design
 plan was drafted by an AI session while Ahmed was away and is not counted.
 
 The 2-minute wait (20:37 to 20:39) is not in the 116 minutes. The merge of PR 4 and the tag `v1.0`
 came right after 21:02 and are not counted.
-The merge of PR 6, the fresh clone check and the tag `v1.2` came right after 22:34 and are not counted.
+## Not counted
+
+Polish after the tag `v1.2`. No behaviour changes. Real minutes, not part of the 209.
+
+| What | Start | End | Minutes |
+|---|---|---|---|
+| Demo video of `v1.2`: new recording, cut, captions | 2026-12-20 22:41 | 22:57 | 16 |

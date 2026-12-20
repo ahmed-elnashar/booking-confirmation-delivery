@@ -390,6 +390,38 @@ timeline, switch the device on, see it delivered, try a resend on it.
 | 3, after the height fix | Screenshot pass only: the page is exactly 900 pixels high in a 900 pixel window, no scroll in either direction, and the detail panel scrolls inside itself. See [console.png](console.png) |
 | 4, after review round 2 | The review found that a second press of Connect started a second poller and a second stream. After the fix, measured with request counting: 5 `GET /metrics` in 5 seconds before and after a second Connect, 2 streams started and the first one ended, each delivery once in the live log, and a wrong token on a later press kept the running session ("The earlier connection is kept") |
 
+### The demo video
+
+[demo/demo.mp4](demo/demo.mp4) (66 seconds, 1440x900) and [demo/demo.gif](demo/demo.gif) are a new
+recording of the console on `v1.2`, made after the height fix and the Connect fix. The raw
+recording is 69 seconds, driven by Playwright in headless Chromium against a fresh server and a
+fresh device simulator. It was then edited:
+
+| Edit | What |
+|---|---|
+| Dead time removed | Stretches where the picture does not change are cut, with 0.3 seconds kept on each side of a change. They are mostly the pauses where the script took screenshots |
+| One wait sped up | The 18 seconds in which the server retries until the delivery is flagged as stuck play 4 times faster, with a "4x" badge |
+| Captions | 14 short captions, drawn after the cut and checked frame by frame against the picture |
+| One close-up | The last 6.5 seconds are a still of the live log panel, so the text can be read |
+
+What the video shows, in order: a booking delivered on the first try; a phone taken offline, the
+retries, and the delivery after the phone is back (received 1, shown 1); a phone that never
+confirms, three manual resends (received 4, shown 1); the same delivery flagged as stuck after 10
+attempts; the phone fixed and one manual resend that delivers it (received 12, shown 1); the live
+log with `/devices/[guest]/online` and `/[code]` where the email and the code would be.
+
+What a viewer should know:
+
+- The browser was headless, so there is no mouse pointer in the picture and the form fields fill
+  at once. The captions say what the operator does.
+- The phone that never confirms was set to that mode before the recording started, with one call
+  to the simulator. The console has no button for it.
+- The lookup that puts `/[code]` in the log was sent by the recording script, not typed on screen.
+  The script read the code from the simulator and never printed it.
+- The close-up still was taken in a second browser session on the same server state, right after
+  the recording. The live log refills from the server's buffer, so the lines are the same.
+- No numbers on screen were changed. The raw recording is kept outside the repository.
+
 Leak checks in passes 1 and 2, on the text of the whole page at the end: the full guest emails were
 not on the page (only masked, like `a***@example.com`), and the confirmation codes read from the
 simulator were not on the page. The live log shows the "device is online" call as

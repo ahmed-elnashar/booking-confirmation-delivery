@@ -83,6 +83,11 @@ open http://localhost:3000/console      # type the token once, it is kept in mem
 
 ![The ops console](docs/console.png)
 
+A 66 second walk through the console, recorded on `v1.2` and then cut and captioned
+([demo.mp4](docs/demo/demo.mp4) is the same in full size):
+
+![Demo: retries, a phone that never confirms, a stuck delivery, a manual resend](docs/demo/demo.gif)
+
 It shows the flow as a diagram with live counts, every delivery with its timeline (attempts,
 backoff, lease, ack, received against displayed), and a live log. It can create a booking, resend,
 and switch a simulated device off and on. No confirmation code and no full guest contact reaches
@@ -316,16 +321,24 @@ before a commit, and the QA scenarios run against real processes with curl.
 |---|---|---|---|
 | Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
 | 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents (`v1.0`) |
-| 2 | 2026-12-20 21:10 to 22:34 | 84 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`) |
-| **Total** | | **about 205** (3 h 25 min) | 5 + 116 + 84 |
+| 2 | 2026-12-20 21:10 to 22:38 | 88 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`), up to and with the tag |
+| **Total** | | **about 209** (3 h 29 min) | 5 + 116 + 88 |
 
 Breaks and waiting are left out: session 1 is 118 minutes on the clock minus a 2-minute wait with no
 work (20:37 to 20:39), and the 8 minutes between the sessions are not counted. This table is updated
-in every pull request before its merge. The merge of the last pull request, the check on a fresh clone
-and the tag `v1.2` came right after 22:34, a few minutes, and are not counted. The times come from
-`date` on my machine, and
-[TIME_LOG.md](TIME_LOG.md) has every phase. Several AI sessions worked at the same time, so this is
+in every pull request before its merge. Session 2 includes the merge of the last pull request, the
+check on a fresh clone and the tag `v1.2` (22:35 to 22:38). The times come from `date` on my machine,
+and [TIME_LOG.md](TIME_LOG.md) has every phase. Several AI sessions worked at the same time, so this is
 my wall-clock time, not the sum of what the machines did.
+
+### Not counted
+
+Everything after the tag `v1.2` is polish. It changes no behaviour and is not part of the 209
+minutes, but it is real time, so it is listed.
+
+| What | Start to end (Cairo) | Minutes |
+|---|---|---|
+| A demo video of `v1.2`: a new recording of the ops console, cut and captioned | 2026-12-20 22:41 to 22:57 | 16 |
 
 ## DESIGN
 
