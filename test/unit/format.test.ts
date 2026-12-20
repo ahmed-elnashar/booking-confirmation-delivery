@@ -17,6 +17,20 @@ describe('maskGuest', () => {
 });
 
 describe('redactUrl', () => {
+  it.each([
+    ['/devices/ana%40example.com/online', '/devices/[guest]/online'],
+    ['/devices/%2B4915112345678/online', '/devices/[guest]/online'],
+    ['/devices/ana%40example.com/online/', '/devices/[guest]/online'],
+    ['http://host:3000/devices/ana%40example.com/online?x=1', '/devices/[guest]/online'],
+  ])('hides the guest contact in the path of the online call: %s', (url, expected) => {
+    expect(redactUrl(url)).toBe(expected);
+  });
+
+  it('leaves other /devices and /ops paths alone', () => {
+    expect(redactUrl('/ops/devices/mode')).toBe('/ops/devices/mode');
+    expect(redactUrl('/ops/deliveries/abc/resend')).toBe('/ops/deliveries/abc/resend');
+  });
+
   it('hides a single path segment that looks like a code, in any case', () => {
     expect(redactUrl('/a2b34')).toBe('/[code]');
     expect(redactUrl('/A2B34?x=1')).toBe('/[code]');

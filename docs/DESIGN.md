@@ -1,7 +1,7 @@
 # Design
 
-The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 12 came with
-the extras round after `v1.0`.
+The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 15 came with
+the extras rounds after `v1.0`.
 
 ## The two processes
 
@@ -103,7 +103,32 @@ booking, unique codes, same code and guest on both, a `DELIVERED` delivery has a
 `npm run chaos` ends with that check plus the devices' side: every delivered message is on its
 guest's device exactly once.
 
+**13. "I am online" also reaches a send that is open.**
+When a device says it is online, its waiting deliveries become due at once. A delivery whose send
+is open at that moment (the request is failing, or it was accepted and the ack is not here) cannot
+be touched: the send owns it. So the call only leaves a mark on it. If that send then fails or
+gets no ack, the retry goes out at once and the mark is gone. One early retry per call, then the
+normal backoff again, so a device that keeps failing cannot turn this into a tight loop.
+
+**14. The store is an interface, and Postgres proves it.**
+Everything talks to `Store`: seven methods, each one atomic. The file store keeps that promise with
+one in-process queue and a whole-file rewrite, which is honest for "no database" and wrong for more
+than one process. `PgStore` keeps the same promise with the database: unique constraints for "one
+booking per code" and "one per reservation", booking and delivery in one transaction, the claim as
+one `UPDATE ... FOR UPDATE SKIP LOCKED`, and the compare-and-set under a row lock. No other file
+changed to add it, and the same contract tests run against all three stores. With it, two server
+processes share one database and a message is still sent once (QA scenario S15).
+
+**15. The console adds no second source of truth.**
+The page reads what already exists: counts from `/metrics`, deliveries from the ops routes. The
+live log is the server's own log, teed into a ring buffer of 200 events. An event is built from a
+log record by copying a fixed list of fields by name, and its URL goes through the same redaction
+as the request log. So the stream cannot carry more than the log does, and a field that some later
+log line adds (a code, a contact) is dropped, not shown. The page reads the stream with `fetch`
+and not with `EventSource`, because `EventSource` cannot send a header and a token in the URL
+would be logged.
+
 ## What this does not handle
 
-One server process only, a lookup limit that is per IP and in memory, and every store write is
-O(n). The README lists these under NOT BUILT with what I would do about each.
+With the default file store: one server process only, and every store write is O(n). With both
+stores: a lookup limit that is per IP and in memory. The README lists these under NOT BUILT with what I would do about each.

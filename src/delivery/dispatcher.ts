@@ -54,13 +54,19 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   // Log fields for a delivery. Built field by field on purpose: the confirmation code is never logged.
   const ids = (d: Delivery) => ({ reservationId: d.reservationId, messageId: d.messageId });
 
-  /** The patch that sends a delivery back to PENDING for its next try. */
-  function retryPatch(current: Delivery, nextAttemptAt: number): DeliveryPatch {
+  /**
+   * The patch that sends a delivery back to PENDING for its next try. If the device said it is online
+   * while this send was open, a backoff would only make the guest wait, so the retry is due at once.
+   * The mark is cleared here, so it buys one early retry: if that one fails too, the backoff is back.
+   */
+  function retryPatch(current: Delivery, at: number, delay: number): DeliveryPatch {
+    const woken = typeof current.wokenAt === 'number';
     return {
       state: 'PENDING',
       leaseUntil: null,
-      nextAttemptAt,
+      nextAttemptAt: woken ? at : at + delay,
       stuck: current.stuck || current.attempts >= config.alertAfterAttempts,
+      wokenAt: null,
     };
   }
 
@@ -86,10 +92,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       const updated = await store.updateDelivery(
         read.messageId,
         { states: ['IN_FLIGHT'], attempts: read.attempts },
-        (current) => retryPatch(current, at + delay),
+        (current) => retryPatch(current, at, delay),
       );
       if (!updated) continue;
-      log.info({ ...ids(updated), attempts: updated.attempts, delayMs: delay }, 'ack timeout, retry scheduled');
+      // The real delay, which is 0 when the device woke us during this send.
+      const delayMs = updated.nextAttemptAt - at;
+      log.info({ ...ids(updated), attempts: updated.attempts, delayMs }, 'ack timeout, retry scheduled');
       // Same state and attempts as when read, so `stuck` cannot have changed in between.
       warnIfTurnedStuck(read, updated);
     }
@@ -110,7 +118,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         // send stays IN_FLIGHT: the ack or the sweep decides what happens next.
         retried =
           attempt.outcome !== 'accepted' && current.state === 'IN_FLIGHT' && current.attempts === attempt.attempt;
-        return retried ? { history, ...retryPatch(current, at + delay) } : { history };
+        return retried ? { history, ...retryPatch(current, at, delay) } : { history };
       },
     );
     if (!updated || !retried) return;
@@ -121,7 +129,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         outcome: attempt.outcome,
         httpStatus: attempt.httpStatus,
         error: attempt.error,
-        delayMs: delay,
+        delayMs: updated.nextAttemptAt - at,
       },
       'send failed, retry scheduled',
     );

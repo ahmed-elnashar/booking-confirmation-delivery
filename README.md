@@ -11,7 +11,7 @@ You need Node 22 or newer. Nothing else: no database, no external service.
 
 ```bash
 npm ci
-npm test         # 293 tests, about 10 seconds
+npm test         # 334 tests, about 10 seconds (363 with a Postgres, see below)
 npm run demo     # the whole story in one terminal, about 10 seconds
 ```
 
@@ -74,6 +74,20 @@ curl -X POST -H 'x-ops-token: dev-ops-token' \
   http://localhost:3000/ops/deliveries/<messageId>/resend
 ```
 
+And a live console for that person, one page with no build step:
+
+```bash
+OPS_TOKEN=dev-ops-token npm start
+open http://localhost:3000/console      # type the token once, it is kept in memory only
+```
+
+![The ops console](docs/console.png)
+
+It shows the flow as a diagram with live counts, every delivery with its timeline (attempts,
+backoff, lease, ack, received against displayed), and a live log. It can create a booking, resend,
+and switch a simulated device off and on. No confirmation code and no full guest contact reaches
+the page.
+
 Two more commands, for numbers and for the books:
 
 ```bash
@@ -81,11 +95,26 @@ npm run chaos        # 100 bookings on a healthy network, then 500 under chaos, 
 npm run reconcile    # checks ./data/store.json: one delivery per booking, unique codes, no orphans
 ```
 
-Other endpoints: `GET /health`, `GET /metrics`. Every setting is an env variable with a default, see
+Other endpoints: `GET /health`, `GET /metrics` (counts, plus p50 and p95 of time to delivered and of
+attempts per delivery). Every setting is an env variable with a default, see
 [`src/config.ts`](src/config.ts). The defaults are short on purpose (an ack is awaited for 3 seconds,
 the wait between retries is capped at 30 seconds) so a demo does not take minutes.
 
 The checks I ran before every merge: `npm run typecheck`, `npm run lint`, `npm test`.
+
+The default store is a JSON file, as the brief asks (no database). The same server also runs on
+Postgres, as an opt-in extra:
+
+```bash
+STORE=pg docker compose --profile pg up --build     # server, device simulator and Postgres 17
+
+# or with your own Postgres
+STORE=pg DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm start
+
+# the store tests and the chaos run against it
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm test
+CHAOS_STORE=pg DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm run chaos
+```
 
 ## ASSUMPTIONS
 
@@ -127,23 +156,39 @@ reading.
     hold counts only, no code and no guest.
 14. **A manual resend is the same message again,** with the same `messageId`. It never makes a
     second confirmation, so the device drops it if it already has it.
-15. **Demo timings are short on purpose.** In production the ack timeout and the backoff cap would
-    be minutes, not seconds. They are env variables.
+15. **Demo timings are short on purpose.** The backoff cap is 30 seconds by default
+    (`BACKOFF_CAP_MS`), and the QA scenarios and the browser walk set it to 2 to 5 seconds so that
+    a retry story takes seconds. All of these are demo values. In production the ack timeout and
+    the backoff cap would be minutes, and a `stuck` delivery would raise an alert to a person
+    instead of only a log line and a count in `/metrics`. They are env variables.
+
+16. **"No database" is kept as the default, and Postgres is an extra behind a switch.** Nothing in
+    the brief's flow needs it: `npm start`, `npm test`, the demo and `docker compose up` all run on
+    the file store with no database installed. `STORE=pg` swaps the store behind the same interface.
+    I built it to show the production answer running, not to replace the answer the brief asked for.
+
+17. **The console only shows what the ops routes give, and the device switch is a demo control.**
+    The page itself is open and holds no data. Every call it makes needs the ops token. The token is
+    kept in a variable, not in browser storage or the URL, so it is gone on reload. "Device offline"
+    and "Device online" exist only because the device is simulated: the server passes them on to
+    the simulator. A real phone has no such switch.
 
 ## NOT BUILT
 
 | Not built | Why, and what I would do |
 |---|---|
-| A real database, more than one server instance | The brief says no database. Two processes on one file would overwrite each other. In production: Postgres with a unique index on the code and on the reservation, and `SELECT ... FOR UPDATE SKIP LOCKED` (or a queue) so several workers can claim deliveries. |
+| Postgres as a finished production store | A Postgres store is built behind a switch (`STORE=pg`): unique indexes on the code and on the reservation, booking and delivery in one transaction, `FOR UPDATE SKIP LOCKED` for the claim, and two server processes can share it (QA scenario S15). What it still lacks: a migration tool (the tables are made with `CREATE TABLE IF NOT EXISTS` at start), backups, and a pool that is really used: inside one process the store still runs one call at a time, to keep the same ordering promise as the file store. The file store itself stays single-process: two processes on one file would overwrite each other. |
 | A stronger guard on `GET /:code` | There are about 60 million codes. A limit on failed lookups is built (10 unknown codes per IP per minute, then `429`), but it is per IP only. So guests who share one building Wi-Fi can be locked out for 60 seconds by one scanner on that network, and a scanner with many addresses is not stopped. In production I would also limit per code prefix or per device, make the code longer, and keep the counters in a shared store. Behind a reverse proxy the server must be told to trust the proxy's forwarded address, or every guest shares one counter. |
 | Accounts for the ops routes | `/ops/*` is guarded by one shared token (`OPS_TOKEN`). No users, no roles, no audit trail beyond one log line per manual resend. |
+| A console for more than one server process | The live log is a ring of the last 200 log events in the memory of one process. With two server processes (possible on Postgres) each console shows the log of the process it is connected to. The counts and the deliveries come from the store, so they are right. Next: events in the database or on a bus. Also, the page's JavaScript has no unit tests: it is covered by the browser walk only. |
+| Automated tests for the console page | The server side of the console is tested (routes, event buffer, redaction). The JavaScript in the page is not: it was checked by hand in a real browser, four passes, and two of its bugs were found that way and one by review. Production: a Playwright test in CI for the page. |
 | Auth on `POST /bookings` | The brief does not ask for it. A real booking system would call this with a service key. |
 | A real channel (email, SMS, push) | The brief says to simulate it. The sender is one small file (`src/delivery/channel.ts`), a real provider would replace it. |
 | A second channel when a guest stays unreachable | The server retries forever on one channel. After the `stuck` flag I would fall back to SMS or email, or page a person. |
 | More than one device per guest | One contact is one device here. With several, the ack of any one would count. |
+| An opaque device id | A device is addressed by the guest's contact, so an email or a phone number sits in the path of two calls: the server's send to the device and the device's "I am online" call. The logs hide it now, but a path is also seen by proxies and access logs I do not control. Production would give each device an opaque id at registration and use only that in URLs. |
 | A masked code for support staff | The timeline shows no code at all. Support may need the last two characters to help a guest. |
-| An index for the dispatcher | Each tick reads every delivery to find ack timeouts, and each write saves the whole file. Fine for a demo, O(n) at scale. A database does this with an indexed query on expired leases. |
-| A gap in the "device is back online" shortcut | When a device says it is online, the server retries its waiting deliveries at once. If that call lands while a send to the same device is still open and about to fail, that one delivery misses the shortcut and waits one more backoff. The next retry still delivers it. Found by the code review, left as it is. |
+| A store query for expired leases | Each tick reads every delivery to find ack timeouts, and `/metrics` does the same, with both stores: the store interface has no "expired leases" query yet. With the file store each write also saves the whole file. Fine for a demo, O(n) at scale. With Postgres the fix is one indexed query. |
 | Code expiry, cancelling a booking | Not in the brief. Both are a new state on the delivery and one check in the dispatcher. |
 | A metrics backend | `/metrics` is plain JSON. Prometheus format and alerts on `stuck` would be next. |
 | Phone layout polish on the device page | On a phone the last table column needs a small sideways scroll. |
@@ -201,7 +246,8 @@ Checkpoint 2, the delivery engine:
 Checkpoint 3, review findings and the documents:
 
 - Decided: the one open review finding (the "device is back online" shortcut can miss a delivery
-  whose send is still open) is written under NOT BUILT, not fixed.
+  whose send is still open) is written under NOT BUILT, not fixed. Changed later, in the last
+  extras round: fixed, with a test for the exact race and a scenario that fails on `v1.1`.
 - Decided: I had not sent questions to Pentice, so "never twice" and the public `GET /:code` are
   stated as my own assumptions.
 
@@ -213,6 +259,18 @@ Checkpoint 4, the extras round:
 - Kept: the build's change that a badly formed code does not count as a miss (a browser's
   `/favicon.ico` request would have locked a guest out).
 - Added to NOT BUILT: the limit is per IP, so guests on one shared Wi-Fi can lock each other out.
+
+Checkpoint 5, the second extras round:
+
+- Asked before the merge: a Docker run with the ops token, and why a scenario said "429 after 5"
+  when the default is 10. The scenario used a lower setting and did not say so. Now it does.
+- Chosen: percentiles in `/metrics`, the fix of the open review finding, and a Postgres store as a
+  stretch on its own branch, with a rule: not fully green by 22:30 means not merged.
+- Changed: TIME SPENT became a session table that every pull request updates, after a tag was about
+  to carry a stale number.
+- Asked: CI must run the Postgres tests, not skip them. The job now fails when any test is skipped.
+- Chosen, late: a live ops console, with a hard stop and a fallback (diagram and timeline with
+  polling only) if the live log was not green in time. It was.
 
 **Where the AI was wrong and nobody had asked**
 
@@ -232,6 +290,19 @@ Checkpoint 4, the extras round:
   nothing was posted. The findings were still in its cache. Two of them were real bugs.
 - A QA script written by the AI had a quoting mistake that made the chaos scenario pass by luck in
   one run and fail in the next. The server was right both times.
+- The live log of the console showed a guest's email address the first time it ran for real: it
+  was inside the URL of the "device is online" call. The same line had been in the request log
+  since that route was added. Three AI reviews had read the route and passed it. The console made it visible. Both are fixed by
+  the same redaction function.
+- The browser pass on the console made two false claims next to its three real findings: that
+  the backoff grows to 2 minutes, and that a resend of a delivered message answers `200`. Both
+  were measured against the running server before any code was changed: the next attempt was 0
+  to 2 seconds away, under the 5 second cap of that run, and the answer was `409`. An AI tester
+  can be wrong in the same confident voice as when it is right.
+- The Postgres store was written by a session that could not reach a database, so none of its SQL
+  had ever run. The SQL was right. The one bug was in plain TypeScript: the update callback got a
+  copy of the delivery that still shared the `history` array with the original. The store contract
+  test caught it on the first real run.
 
 **What I do not trust it with**
 
@@ -245,19 +316,20 @@ before a commit, and the QA scenarios run against real processes with curl.
 |---|---|---|---|
 | Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
 | 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents (`v1.0`) |
-| 2 | 2026-12-20 21:10 to in progress at `v1.1` | about 28 at 21:38, when this line was written | Ops extras (`v1.1`). Still running: metrics, a gap fix, a Postgres store (`v1.2`) |
-| **Total at `v1.1`** | | **about 149** (2 h 29 min) | 5 + 116 + 28 |
+| 2 | 2026-12-20 21:10 to 22:34 | 84 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`) |
+| **Total** | | **about 205** (3 h 25 min) | 5 + 116 + 84 |
 
 Breaks and waiting are left out: session 1 is 118 minutes on the clock minus a 2-minute wait with no
 work (20:37 to 20:39), and the 8 minutes between the sessions are not counted. This table is updated
-in every pull request before its merge, and the next one sets the real end of session 2 and the
-final total. The times come from `date` on my machine, and [TIME_LOG.md](TIME_LOG.md) has every
-phase. Several AI sessions worked at the same time, so this is my wall-clock time, not the sum of
-what the machines did.
+in every pull request before its merge. The merge of the last pull request, the check on a fresh clone
+and the tag `v1.2` came right after 22:34, a few minutes, and are not counted. The times come from
+`date` on my machine, and
+[TIME_LOG.md](TIME_LOG.md) has every phase. Several AI sessions worked at the same time, so this is
+my wall-clock time, not the sum of what the machines did.
 
 ## DESIGN
 
-[docs/DESIGN.md](docs/DESIGN.md): two diagrams, twelve decisions with the reason for each.
+[docs/DESIGN.md](docs/DESIGN.md): two diagrams, fifteen decisions with the reason for each.
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md): every endpoint, the message format, the states, how the
 simulated device behaves.
@@ -266,24 +338,29 @@ simulated device behaves.
 
 [docs/QA.md](docs/QA.md) has the detail. In short:
 
-- 293 automated tests, also run in CI on every pull request.
-- 13 scenarios against real processes with curl: happy path, offline, lost ack, slow ack, duplicate
+- 363 automated tests, run in CI on every pull request with a Postgres service. Without a
+  database at hand it is 334: the 29 Postgres store tests skip themselves. CI fails if any test
+  is skipped.
+- 15 scenarios against real processes with curl: happy path, offline, lost ack, slow ack, duplicate
   ack, idempotent POST, concurrent POST, bad input, bad signature, restart with `kill -9`, chaos
-  with 50 bookings, the ops view with manual resend, the lookup limit. 13 of 13 pass.
-- A recorded walk through the device page in a real browser.
-- One chaos run with numbers (`npm run chaos`, one laptop, real file store):
+  with 50 bookings, the ops view with manual resend, the lookup limit, a device that says online
+  while a send is open, and two server processes on one Postgres database. 15 of 15 pass.
+- Recorded walks in a real browser: the device page, and the ops console (two passes: the first
+  found three defects, the second ran after the fixes).
+- A chaos run with numbers (`npm run chaos`, one laptop), on both stores:
 
-| | Healthy network, 100 bookings | Chaos, 500 bookings |
-|---|---|---|
-| Delivered | 100% | 100% |
-| Time to delivered, p50 | 500 ms | 1,730 ms |
-| Time to delivered, p95 | 652 ms | 6,308 ms |
-| Attempts per delivery, p95 | 1 | 5 |
-| Messages received by devices | 100 | 703 |
-| Confirmations shown to guests | 100 | 500 |
-| Reconciliation problems | 0 | 0 |
+| | File store, healthy (100) | Postgres, healthy (100) | File store, chaos (500) | Postgres, chaos (500) |
+|---|---|---|---|---|
+| Delivered | 100.0% | 100.0% | 100.0% | 100.0% |
+| Time to delivered, p50 | 528 ms | 252 ms | 1,834 ms | 1,045 ms |
+| Time to delivered, p95 | 693 ms | 311 ms | 7,090 ms | 4,848 ms |
+| Messages received by devices | 100 | 100 | 700 | 753 |
+| Confirmations shown to guests | 100 | 100 | 500 | 500 |
+| Reconciliation problems | 0 | 0 | 0 | 0 |
 
-The chaos column mostly measures how long the script kept phones off, not the speed of the server.
-The healthy column is slower than it should be: half a second at the median is the file store
-rewriting the whole file on every state change. That is the price of "no database", with a number
-on it.
+How to read it. The chaos columns mostly measure how long the script kept phones off, not the speed
+of the server. The healthy columns are the honest ones: half a second at the median on the file
+store is the price of "no database", because every state change rewrites the whole file. Postgres
+halves it. It does not do better than that here, because inside one process the store still runs
+one call at a time, and one delivery is four round trips. What Postgres really adds is the second
+server process.

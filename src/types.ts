@@ -51,6 +51,12 @@ export interface Delivery {
   deliveredAt: string | null;
   /** The last attempts, oldest first. Capped at HISTORY_LIMIT entries. */
   history: DeliveryAttempt[];
+  /**
+   * Epoch ms. Set when the device said "I am online" while a send to it was open (IN_FLIGHT).
+   * If that send then fails or gets no ack, the retry is due at once, not after a backoff.
+   * Cleared when the delivery leaves IN_FLIGHT. Missing or null means not set.
+   */
+  wokenAt?: number | null;
 }
 
 export const HISTORY_LIMIT = 50;
@@ -118,8 +124,10 @@ export interface Store {
 export interface Config {
   /** PORT, default 3000. */
   port: number;
-  /** STORE, 'file' (default) or 'memory'. */
-  store: 'file' | 'memory';
+  /** STORE, 'file' (default), 'memory' or 'pg'. */
+  store: 'file' | 'memory' | 'pg';
+  /** DATABASE_URL. Only used with STORE=pg. */
+  databaseUrl: string;
   /** DATA_FILE, default './data/store.json'. */
   dataFile: string;
   /** STORE_LATENCY_MS, default 0. Every store call waits a random 0..N ms first. */

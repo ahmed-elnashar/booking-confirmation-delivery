@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../../src/store/file-store';
 import { MemoryStore } from '../../src/store/memory-store';
+import { PgStore } from '../../src/store/pg-store';
 import type { Booking, Delivery, DeliveryPatch, Store } from '../../src/types';
 
 function pair(
@@ -449,5 +452,109 @@ describe('FileStore', () => {
     await expect(FileStore.open({ file })).rejects.toThrow();
     await writeFile(file, JSON.stringify({ version: 2, bookings: [], deliveries: [] }));
     await expect(FileStore.open({ file })).rejects.toThrow('version 1');
+  });
+});
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+// Runs only with a database: TEST_DATABASE_URL=postgres://... npm test
+describe.skipIf(!databaseUrl)('PgStore', () => {
+  let admin: pg.Pool;
+  const schemas: string[] = [];
+
+  /** A fresh schema name per store, so every store starts empty. PgStore.open creates it. */
+  const newSchema = () => {
+    const schema = `test_${randomUUID().replaceAll('-', '')}`;
+    schemas.push(schema);
+    return schema;
+  };
+  const open = (schema: string, options: { latencyMs?: number } = {}) =>
+    PgStore.open({ connectionString: databaseUrl!, schema, ...options });
+
+  beforeAll(() => {
+    admin = new pg.Pool({ connectionString: databaseUrl });
+  });
+
+  // Runs after the contract's own afterEach, so its stores are closed by then.
+  afterEach(async () => {
+    for (const schema of schemas.splice(0)) await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+  });
+
+  afterAll(async () => {
+    await admin.end();
+  });
+
+  storeContract('PgStore', () => ({
+    makeStore: async (options) => open(newSchema(), options),
+  }));
+
+  it('data survives close() and a new PgStore.open on the same schema', async () => {
+    const schema = newSchema();
+    const first = await open(schema);
+    const { booking } = await add(first, 'R1', 'aaaaa');
+    const second = await add(first, 'R2', 'bbbbb');
+    await first.claimDue(1000, 1, 500);
+    await first.updateDelivery('msg-R1', { states: ['IN_FLIGHT'] }, () => ({
+      history: [{ attempt: 1, sentAt: 'x', outcome: 'accepted', httpStatus: 200, latencyMs: 3, error: null }],
+      wokenAt: 1200,
+    }));
+    const deliveries = await first.listDeliveries();
+    await first.close();
+
+    const reopened = await open(schema);
+    expect(await reopened.getByCode('aaaaa')).toEqual(booking);
+    expect(await reopened.listDeliveries()).toEqual(deliveries);
+    expect((await reopened.getDelivery('msg-R1'))?.wokenAt).toBe(1200);
+    expect(await reopened.snapshot()).toEqual({ bookings: [booking, second.booking], deliveries });
+    // The unique constraint is still there after a reopen.
+    const again = pair('R3', 'aaaaa');
+    expect(await reopened.createBooking(again.booking, again.delivery)).toEqual({ ok: false, reason: 'code_taken' });
+    await reopened.close();
+  });
+
+  it('two processes on one schema never claim the same delivery', async () => {
+    const schema = newSchema();
+    const a = await open(schema);
+    const b = await open(schema);
+    for (let i = 0; i < 50; i++) await add(a, `R${i}`, `c${String(i).padStart(4, '0')}`);
+
+    const [fromA, fromB] = await Promise.all([a.claimDue(1000, 50, 500), b.claimDue(1000, 50, 500)]);
+    const ids = [...fromA, ...fromB].map((d) => d.messageId);
+    expect(ids).toHaveLength(50);
+    expect(new Set(ids).size).toBe(50);
+    expect((await a.listDeliveries()).every((d) => d.state === 'IN_FLIGHT' && d.attempts === 1)).toBe(true);
+    await a.close();
+    await b.close();
+  });
+
+  it('two processes booking different reservations with one code get exactly one ok', async () => {
+    const schema = newSchema();
+    const a = await open(schema);
+    const b = await open(schema);
+    const first = pair('R1', 'aaaaa');
+    const second = pair('R2', 'aaaaa');
+
+    const results = await Promise.all([
+      a.createBooking(first.booking, first.delivery),
+      b.createBooking(second.booking, second.delivery),
+    ]);
+    expect(results).toContainEqual({ ok: true });
+    expect(results).toContainEqual({ ok: false, reason: 'code_taken' });
+    expect(await a.listDeliveries()).toHaveLength(1);
+    await a.close();
+    await b.close();
+  });
+
+  it('a database error it does not expect leaves without the row values', async () => {
+    const store = await open(newSchema());
+    await add(store, 'R1', 'aaaaa');
+    // Same messageId, new reservation and code: only the deliveries primary key refuses it.
+    const clash = pair('R2', 'bbbbb', { messageId: 'msg-R1' });
+    const error = await store.createBooking(clash.booking, clash.delivery).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toHaveProperty('detail');
+    expect((error as Error).message).not.toContain('bbbbb');
+    expect(await store.getByReservation('R2')).toBeNull();
+    await store.close();
   });
 });

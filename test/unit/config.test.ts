@@ -6,6 +6,7 @@ describe('loadConfig', () => {
     expect(loadConfig({})).toEqual({
       port: 3000,
       store: 'file',
+      databaseUrl: 'postgres://postgres:postgres@localhost:5432/bookings',
       dataFile: './data/store.json',
       storeLatencyMs: 0,
       guestBaseUrl: 'http://localhost:4000',
@@ -49,6 +50,7 @@ describe('loadConfig', () => {
     expect(config).toEqual({
       port: 8080,
       store: 'memory',
+      databaseUrl: 'postgres://postgres:postgres@localhost:5432/bookings',
       dataFile: '/tmp/x.json',
       storeLatencyMs: 7.5,
       guestBaseUrl: 'http://guest:4001',

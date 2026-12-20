@@ -93,8 +93,10 @@ A late ack (the retry timer already fired) is accepted like any other.
 
 ### POST /devices/:guest/online
 
-Called by the device when it comes back online. Every PENDING delivery of that guest becomes due
-now, so it does not wait for the rest of its backoff.
+Called by the device when it comes back online. Every `PENDING` delivery of that guest becomes due
+now, so it does not wait for the rest of its backoff. For a delivery of that guest with a send open
+(`IN_FLIGHT`), the server remembers the call: if that send fails or gets no ack, the retry is due at
+once instead of after a backoff. This happens one time, a later failed send backs off as usual.
 
 Request: `{ "guest": "ana@example.com", "sentAt": "2026-12-20T17:00:00.000Z" }`
 
@@ -113,7 +115,13 @@ nothing extra.
 ### GET /health and GET /metrics
 
 - `/health`: `200` `{ "status": "ok" }`.
-- `/metrics`: `200` `{ "pending", "inFlight", "delivered", "stuck", "attemptsTotal", "oldestPendingAgeSeconds" }`.
+- `/metrics`: `200` `{ "pending", "inFlight", "delivered", "stuck", "attemptsTotal", "oldestPendingAgeSeconds",
+  "timeToDeliveredMs", "attemptsPerDelivery" }`.
+  - `timeToDeliveredMs` is `{ "p50", "p95" }` in milliseconds, from `createdAt` to `deliveredAt`, over
+    every `DELIVERED` delivery in the store, never negative. `null` when nothing is delivered yet.
+  - `attemptsPerDelivery` is `{ "p50", "p95" }`, the number of sends a delivered confirmation needed.
+    `null` when nothing is delivered yet.
+  - Percentiles use the nearest-rank method: the value at rank `ceil(p / 100 * n)` of the sorted list.
 
 ### Ops routes: GET /ops/deliveries and POST /ops/deliveries/:messageId/resend
 
@@ -153,6 +161,46 @@ The change is a compare-and-set on `PENDING`. If the dispatcher claims the deliv
 arrives in between, the route reads it again and answers by the new state. A `PENDING` delivery
 that is already overdue keeps its place in the line. Unknown paths under `/ops/` get the normal
 `404` without a token check.
+
+### Ops console: GET /console and its routes
+
+**`GET /console`** is open: `200`, `text/html; charset=utf-8`, `cache-control: no-store`. A static
+page that holds no data and no secret. The person on call types the token into it, the page keeps
+it in memory only and sends it as `x-ops-token` on every `/ops/*` call. It does not count as a
+failed lookup of `GET /:code`.
+
+The routes below want the token, with the same `503` and `401` answers as above.
+
+**`GET /ops/deliveries?all=true`** also lists `DELIVERED` deliveries, newest first, at most 50.
+`?limit=` changes that, up to 200 (a larger value counts as 200, a bad one as 50). Same items as
+without `all`. `?stuck=true` still filters.
+
+**`GET /ops/deliveries/:messageId`**: `200` `{ "messageId", "reservationId", "guest", "state",
+"attempts", "stuck", "nextAttemptAt", "leaseUntil", "createdAt", "deliveredAt", "history",
+"device" }`, or `404` `{ "error": "not_found", "message" }`.
+
+- `guest` is masked. No confirmation code.
+- `nextAttemptAt` is an ISO time while `PENDING`, else `null`. `leaseUntil` is an ISO time while
+  `IN_FLIGHT`, else `null`.
+- `history` items are `{ "attempt", "sentAt", "outcome", "httpStatus", "latencyMs", "error" }`.
+- `device` is `{ "mode", "received", "displayed" }` for this message, read by the server from
+  `GET {GUEST_BASE_URL}/devices/{guest}` with a 1 s timeout: `received` is how often the device got
+  it, `displayed` is `1` once it is shown, else `0`. `null` when the simulator cannot be reached.
+  The device inbox is never passed on.
+
+**`POST /ops/devices/mode`** with `{ "guest": "<contact>", "mode": "online" | "offline" }` calls
+`PUT {GUEST_BASE_URL}/devices/{guest}/mode`. `200` `{ "guest": "<masked>", "mode" }`, `400`
+`{ "error": "invalid_request", "message" }` for a bad body, `502` `{ "error": "device_unreachable" }`
+when the simulator fails or does not answer. It exists only because the device is simulated: a
+real guest device has no switch the server could flip.
+
+**`GET /ops/events`**: `200` `text/event-stream`. First every buffered event (the last 200), then
+each new one, as `data: <json>\n\n`. A comment line `: heartbeat` every 15 s. One event is
+`{ "id", "time", "level", "msg" }` plus any of `reservationId`, `messageId`, `attempts`, `delayMs`,
+`outcome`, `httpStatus`, `method`, `url`, `statusCode`, and nothing else. Each event is a copy of
+one server log line, made by copying only those fields; `url` is redacted like in the request log.
+So a code or a guest contact cannot reach the stream. Read it with `fetch`, not `EventSource`,
+which cannot send the token header. Open streams end when the server shuts down.
 
 ## 2. Server to device: the confirmation message
 

@@ -26,6 +26,8 @@ describe('GET /metrics', () => {
       stuck: 0,
       attemptsTotal: 0,
       oldestPendingAgeSeconds: 0,
+      timeToDeliveredMs: null,
+      attemptsPerDelivery: null,
     });
   });
 
@@ -74,6 +76,9 @@ describe('GET /metrics', () => {
       stuck: 1,
       attemptsTotal: 24,
       oldestPendingAgeSeconds: 60,
+      // Only R3 is delivered: 5 minutes after it was created, on its 12th attempt.
+      timeToDeliveredMs: { p50: 300_000, p95: 300_000 },
+      attemptsPerDelivery: { p50: 12, p95: 12 },
     });
 
     const deliveries = await store.listDeliveries();
