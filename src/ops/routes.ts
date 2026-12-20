@@ -2,12 +2,16 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { Delivery, Store } from '../types';
 import { nearestRank } from '../shared/percentiles';
 import { opsDeliveryRoutes } from './deliveries';
+import type { EventBuffer } from './events';
 
 export interface OpsRoutesOptions {
   store: Store;
   now: () => number;
   /** Empty means the `/ops/*` routes are off. See PROTOCOL, "Ops routes". */
   opsToken: string;
+  guestBaseUrl: string;
+  fetchImpl: typeof fetch;
+  events: EventBuffer;
 }
 
 export interface Metrics {
@@ -77,10 +81,11 @@ export function computeMetrics(deliveries: Delivery[], at: number): Metrics {
   return metrics;
 }
 
-export const opsRoutes: FastifyPluginAsync<OpsRoutesOptions> = async (app, { store, now, opsToken }) => {
+export const opsRoutes: FastifyPluginAsync<OpsRoutesOptions> = async (app, options) => {
+  const { store, now } = options;
   // Open on purpose: probes and scrapers have no token, and neither body holds a code or a contact.
   app.get('/health', async () => ({ status: 'ok' }));
   app.get('/metrics', async () => computeMetrics(await store.listDeliveries(), now()));
   // A child plugin, so its token hook does not reach the two open routes above.
-  app.register(opsDeliveryRoutes, { store, now, opsToken });
+  app.register(opsDeliveryRoutes, options);
 };

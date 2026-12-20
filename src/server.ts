@@ -2,7 +2,9 @@ import Fastify, { type FastifyError, type FastifyInstance, type FastifyRequest }
 import { ackRoutes } from './acks/routes';
 import { bookingRoutes } from './bookings/routes';
 import { CODE_PATTERN, generateCode as defaultGenerateCode } from './codes';
+import { consoleRoutes } from './console/routes';
 import { deviceRoutes } from './devices/routes';
+import { createEventBuffer, teeLogStream, type EventBuffer } from './ops/events';
 import { opsRoutes } from './ops/routes';
 import type { Config, Store } from './types';
 
@@ -12,6 +14,12 @@ export interface ServerDeps {
   generateCode?: () => string;
   now?: () => number;
   logger?: boolean;
+  /** Feeds the console's live log. Every log line becomes one event. */
+  events?: EventBuffer;
+  /** Where log lines go. stdout by default; tests pass their own. */
+  logWrite?: (line: string) => void;
+  /** Used to ask the simulated device for its view (ops console only). */
+  fetchImpl?: typeof fetch;
 }
 
 /**
@@ -53,8 +61,13 @@ const CLIENT_ERROR_NAMES: Record<number, string> = {
 };
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
+  const events = deps.events ?? createEventBuffer();
+  const logWrite = deps.logWrite ?? ((line: string) => void process.stdout.write(line));
+  // One stream for the request logs and for the dispatcher, which logs through app.log: stdout gets
+  // every line unchanged, and the console's live log gets a whitelisted copy.
+  const stream = teeLogStream(events, redactUrl, logWrite);
   const app = Fastify({
-    logger: (deps.logger ?? true) ? { serializers: { req: serializeRequest } } : false,
+    logger: (deps.logger ?? true) ? { serializers: { req: serializeRequest }, stream } : false,
     // A guest may be 254 characters, and URL-encoded up to 12 per character. The default of 100 would
     // answer 414 to POST /devices/:guest/online for a long but valid contact.
     routerOptions: { maxParamLength: 4096 },
@@ -87,7 +100,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   app.register(ackRoutes, { store: deps.store, ackSecret: deps.config.ackSecret, now });
   app.register(deviceRoutes, { store: deps.store, webhookSecret: deps.config.webhookSecret, now });
-  app.register(opsRoutes, { store: deps.store, now, opsToken: deps.config.opsToken });
+  app.register(opsRoutes, {
+    store: deps.store,
+    now,
+    opsToken: deps.config.opsToken,
+    guestBaseUrl: deps.config.guestBaseUrl,
+    fetchImpl: deps.fetchImpl ?? fetch,
+    events,
+  });
+  app.register(consoleRoutes);
 
   return app;
 }
