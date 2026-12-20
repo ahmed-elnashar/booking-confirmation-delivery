@@ -53,7 +53,16 @@ export class DeviceRegistry {
     let item = device.inboxById.get(message.messageId);
     const duplicate = item !== undefined;
     if (!item) {
-      item = { ...message, firstReceivedAt: this.now().toISOString(), receivedCount: 0, acksSent: 0 };
+      // Field by field, not a spread: the caller passes the whole message, and its ack token must
+      // not end up in the device view.
+      item = {
+        messageId: message.messageId,
+        confirmationCode: message.confirmationCode,
+        reservationId: message.reservationId,
+        firstReceivedAt: this.now().toISOString(),
+        receivedCount: 0,
+        acksSent: 0,
+      };
       device.inboxById.set(message.messageId, item);
       device.inbox.push(item);
       device.displayed += 1;

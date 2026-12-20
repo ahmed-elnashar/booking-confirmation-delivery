@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Guest device simulator</title>
+    <!-- An empty icon, so the browser does not ask the server for /favicon.ico. -->
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #f3f4f6;
+        color: #111827;
+        line-height: 1.4;
+      }
+      header,
+      main {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 1.5rem;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 1.1rem;
+      }
+      p {
+        margin: 0;
+        color: #374151;
+      }
+      section,
+      .card {
+        background: #fff;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 12px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: flex-end;
+        margin-bottom: 8px;
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        font-size: 0.85rem;
+        color: #374151;
+        gap: 2px;
+      }
+      input {
+        font: inherit;
+        padding: 6px 8px;
+        border: 1px solid #6b7280;
+        border-radius: 4px;
+        min-width: 0;
+      }
+      input[type='number'] {
+        width: 7rem;
+      }
+      button {
+        font: inherit;
+        padding: 6px 10px;
+        border: 1px solid #1f2937;
+        border-radius: 4px;
+        background: #fff;
+        color: #111827;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #1d4ed8;
+        border-color: #1d4ed8;
+        color: #fff;
+      }
+      button.active {
+        background: #111827;
+        color: #fff;
+      }
+      .badge {
+        display: inline-block;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-weight: 600;
+        color: #fff;
+        background: #4b5563;
+      }
+      .badge.online {
+        background: #15803d;
+      }
+      .badge.offline {
+        background: #b91c1c;
+      }
+      .badge.flaky {
+        background: #92400e;
+      }
+      .badge.lose-ack {
+        background: #7e22ce;
+      }
+      .badge.slow-ack {
+        background: #1d4ed8;
+      }
+      .guest {
+        font-weight: 600;
+        word-break: break-all;
+      }
+      .counters {
+        display: flex;
+        gap: 16px;
+        margin: 8px 0;
+      }
+      pre {
+        margin: 0;
+        padding: 6px 8px;
+        background: #f3f4f6;
+        border-radius: 4px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        font-size: 0.85rem;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.9rem;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 4px 8px;
+        border-bottom: 1px solid #e5e7eb;
+        white-space: nowrap;
+      }
+      .muted {
+        color: #4b5563;
+      }
+      /* One card per row: the inbox table needs the full width to show every column. */
+      #devices {
+        display: grid;
+        /* minmax(0, ...) lets a card shrink below its content, so a wide table scrolls inside the
+           card instead of making the whole page wider than a phone screen. */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+      }
+      #devices .card {
+        margin: 0;
+        min-width: 0;
+      }
+      @media (max-width: 640px) {
+        .row label {
+          flex: 1 1 100%;
+        }
+        .row label input {
+          width: 100%;
+        }
+        th,
+        td {
+          white-space: normal;
+          padding: 4px;
+        }
+        /* The time of the first arrival is the least useful column on a phone. */
+        th:nth-child(3),
+        td:nth-child(3) {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Guest device simulator</h1>
+      <p>Each card is a simulated guest phone. Switch its mode to see how the delivery engine reacts.</p>
+    </header>
+    <main>
+      <section>
+        <h2>New booking</h2>
+        <form id="booking-form" class="row">
+          <label>Reservation id <input id="reservation-id" data-testid="new-booking-reservation" required /></label>
+          <label>Guest contact <input id="booking-guest" data-testid="new-booking-guest" required /></label>
+          <button type="submit" class="primary" data-testid="new-booking-submit">Create booking</button>
+        </form>
+        <pre id="booking-result" data-testid="new-booking-result">No booking sent yet.</pre>
+      </section>
+      <section>
+        <h2>Add device</h2>
+        <form id="add-device-form" class="row">
+          <label>Guest contact <input id="add-device-guest" data-testid="add-device-input" required /></label>
+          <button type="submit" data-testid="add-device-submit">Add device</button>
+        </form>
+      </section>
+      <p id="status" class="muted" data-testid="status"></p>
+      <div id="devices" data-testid="devices"></div>
+    </main>
+    <script>
+      const MODES = ['online', 'offline', 'flaky', 'lose-ack', 'slow-ack'];
+      const cards = new Map();
+      let serverBaseUrl = '';
+
+      // Every piece of text from data goes in through textContent, never as markup.
+      function el(tag, options = {}, children = []) {
+        const node = document.createElement(tag);
+        if (options.text !== undefined) node.textContent = options.text;
+        if (options.className) node.className = options.className;
+        if (options.testid) node.dataset.testid = options.testid;
+        if (options.type) node.type = options.type;
+        for (const child of children) node.append(child);
+        return node;
+      }
+
+      async function api(path, init) {
+        const response = await fetch(path, init);
+        const text = await response.text();
+        let body = null;
+        try {
+          body = text ? JSON.parse(text) : null;
+        } catch {
+          body = text;
+        }
+        return { status: response.status, body };
+      }
+
+      // Sends the mode together with the two number fields so one click applies what is on screen.
+      async function putMode(guest, mode, card) {
+        const body = { mode };
+        const dropRate = card.dropRate.valueAsNumber;
+        const slowAckMs = card.slowAckMs.valueAsNumber;
+        if (Number.isFinite(dropRate)) body.dropRate = dropRate;
+        if (Number.isFinite(slowAckMs)) body.slowAckMs = slowAckMs;
+        await api('/devices/' + encodeURIComponent(guest) + '/mode', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        await refresh();
+      }
+
+      function createCard(guest) {
+        const card = { guest, mode: 'online' };
+        card.badge = el('span', { className: 'badge', testid: 'mode-badge-' + guest });
+        card.received = el('strong', { testid: 'received-' + guest });
+        card.displayed = el('strong', { testid: 'displayed-' + guest });
+        card.buttons = MODES.map((mode) => {
+          const button = el('button', { text: mode, type: 'button', testid: 'mode-' + mode + '-' + guest });
+          button.addEventListener('click', () => putMode(guest, mode, card));
+          return button;
+        });
+        card.dropRate = el('input', { type: 'number', testid: 'drop-rate-' + guest });
+        card.dropRate.min = '0';
+        card.dropRate.max = '1';
+        card.dropRate.step = '0.1';
+        card.slowAckMs = el('input', { type: 'number', testid: 'slow-ack-ms-' + guest });
+        card.slowAckMs.min = '0';
+        card.slowAckMs.step = '100';
+        const save = el('button', { text: 'Save values', type: 'button', testid: 'save-values-' + guest });
+        save.addEventListener('click', () => putMode(guest, card.mode, card));
+        card.inbox = el('tbody', { testid: 'inbox-' + guest });
+        const headings = ['Confirmation code', 'Reservation', 'First received', 'Times received', 'Acks sent', ''];
+        const table = el('table', {}, [
+          el('thead', {}, [
+            el(
+              'tr',
+              {},
+              headings.map((text) => el('th', { text })),
+            ),
+          ]),
+          card.inbox,
+        ]);
+        card.root = el('div', { className: 'card', testid: 'device-' + guest }, [
+          el('div', { className: 'row' }, [el('span', { className: 'guest', text: guest }), card.badge]),
+          el('div', { className: 'counters' }, [
+            el('span', {}, ['Received: ', card.received]),
+            el('span', {}, ['Displayed: ', card.displayed]),
+          ]),
+          el('div', { className: 'row' }, card.buttons),
+          el('div', { className: 'row' }, [
+            el('label', { text: 'Drop rate (0 to 1)' }, [card.dropRate]),
+            el('label', { text: 'Slow ack (ms)' }, [card.slowAckMs]),
+            save,
+          ]),
+          el('div', { className: 'scroll' }, [table]),
+        ]);
+        return card;
+      }
+
+      function setInput(input, value) {
+        // Do not overwrite a value the person is typing.
+        if (document.activeElement !== input) input.value = String(value);
+      }
+
+      function renderDevice(device) {
+        let card = cards.get(device.guest);
+        if (!card) {
+          card = createCard(device.guest);
+          cards.set(device.guest, card);
+          document.getElementById('devices').append(card.root);
+        }
+        card.mode = device.mode;
+        card.badge.textContent = device.mode;
+        card.badge.className = 'badge ' + device.mode;
+        card.received.textContent = String(device.received);
+        card.displayed.textContent = String(device.displayed);
+        card.buttons.forEach((button, i) => button.classList.toggle('active', MODES[i] === device.mode));
+        setInput(card.dropRate, device.dropRate);
+        setInput(card.slowAckMs, device.slowAckMs);
+
+        const rows = device.inbox.map((item) => {
+          const link = el('a', { text: 'delivery timeline', testid: 'timeline-' + item.reservationId });
+          link.href = serverBaseUrl + '/bookings/' + encodeURIComponent(item.reservationId) + '/delivery';
+          link.target = '_blank';
+          link.rel = 'noopener';
+          return el('tr', { testid: 'inbox-row-' + device.guest + '-' + item.confirmationCode }, [
+            el('td', { text: item.confirmationCode }),
+            el('td', { text: item.reservationId }),
+            el('td', { text: item.firstReceivedAt }),
+            el('td', { text: String(item.receivedCount) }),
+            el('td', { text: String(item.acksSent) }),
+            el('td', {}, [link]),
+          ]);
+        });
+        card.inbox.replaceChildren(...rows);
+      }
+
+      async function refresh() {
+        const status = document.getElementById('status');
+        try {
+          const { body } = await api('/devices');
+          for (const device of body.devices) renderDevice(device);
+          status.textContent = '';
+        } catch {
+          status.textContent = 'Cannot reach the simulator, retrying.';
+        }
+      }
+
+      document.getElementById('booking-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const result = document.getElementById('booking-result');
+        try {
+          const { status, body } = await api('/demo/bookings', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              reservationId: document.getElementById('reservation-id').value,
+              guest: document.getElementById('booking-guest').value,
+            }),
+          });
+          result.textContent = status + ' ' + JSON.stringify(body, null, 2);
+        } catch {
+          result.textContent = 'Request failed.';
+        }
+      });
+
+      document.getElementById('add-device-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const input = document.getElementById('add-device-guest');
+        await api('/devices/' + encodeURIComponent(input.value));
+        input.value = '';
+        await refresh();
+      });
+
+      (async () => {
+        try {
+          serverBaseUrl = (await api('/ui-config')).body.serverBaseUrl;
+        } catch {
+          // Without the server address the timeline links stay relative.
+        }
+        await refresh();
+        setInterval(refresh, 1000);
+      })();
+    </script>
+  </body>
+</html>

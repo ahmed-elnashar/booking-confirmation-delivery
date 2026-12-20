@@ -73,6 +73,16 @@ describe('guest-sim', () => {
     expect((await readDevice(app, guest)).displayed).toBe(1);
   });
 
+  it('the device view shows only the protocol fields of a message, never its ack token', async () => {
+    const app = makeApp({ fetchImpl: async () => new Response(null, { status: 204 }) });
+    await deliver(app, 'ana@example.com', message());
+    const device = await readDevice(app);
+    expect(Object.keys(device.inbox[0]).sort()).toEqual(
+      ['acksSent', 'confirmationCode', 'firstReceivedAt', 'messageId', 'receivedCount', 'reservationId'].sort(),
+    );
+    expect(JSON.stringify(device)).not.toContain('token-m1');
+  });
+
   it('dedupes a repeated message and acks it again', async () => {
     const calls: string[] = [];
     const app = makeApp({
