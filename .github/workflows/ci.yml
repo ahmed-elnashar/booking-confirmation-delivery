@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
-      # For the PgStore contract tests. Without TEST_DATABASE_URL they are skipped.
+      # For the PgStore contract tests, so CI runs every test (none skipped).
       postgres:
         image: postgres:17-alpine
         env:
@@ -33,6 +33,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      # The Postgres store tests skip themselves when there is no database. Here there is one, so a
+      # skipped test means they did not run: that fails the job instead of passing quietly.
+      - name: npm test (with the Postgres store tests, none may be skipped)
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.txt
+          if grep -Eq 'Tests .*skipped' test-output.txt; then
+            echo "::error::Some tests were skipped. The Postgres store tests did not run."
+            exit 1
+          fi
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/bookings
