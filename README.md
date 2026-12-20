@@ -81,7 +81,8 @@ npm run chaos        # 100 bookings on a healthy network, then 500 under chaos, 
 npm run reconcile    # checks ./data/store.json: one delivery per booking, unique codes, no orphans
 ```
 
-Other endpoints: `GET /health`, `GET /metrics`. Every setting is an env variable with a default, see
+Other endpoints: `GET /health`, `GET /metrics` (counts, plus p50 and p95 of time to delivered and of
+attempts per delivery). Every setting is an env variable with a default, see
 [`src/config.ts`](src/config.ts). The defaults are short on purpose (an ack is awaited for 3 seconds,
 the wait between retries is capped at 30 seconds) so a demo does not take minutes.
 
@@ -143,7 +144,6 @@ reading.
 | More than one device per guest | One contact is one device here. With several, the ack of any one would count. |
 | A masked code for support staff | The timeline shows no code at all. Support may need the last two characters to help a guest. |
 | An index for the dispatcher | Each tick reads every delivery to find ack timeouts, and each write saves the whole file. Fine for a demo, O(n) at scale. A database does this with an indexed query on expired leases. |
-| A gap in the "device is back online" shortcut | When a device says it is online, the server retries its waiting deliveries at once. If that call lands while a send to the same device is still open and about to fail, that one delivery misses the shortcut and waits one more backoff. The next retry still delivers it. Found by the code review, left as it is. |
 | Code expiry, cancelling a booking | Not in the brief. Both are a new state on the delivery and one check in the dispatcher. |
 | A metrics backend | `/metrics` is plain JSON. Prometheus format and alerts on `stuck` would be next. |
 | Phone layout polish on the device page | On a phone the last table column needs a small sideways scroll. |
@@ -201,7 +201,8 @@ Checkpoint 2, the delivery engine:
 Checkpoint 3, review findings and the documents:
 
 - Decided: the one open review finding (the "device is back online" shortcut can miss a delivery
-  whose send is still open) is written under NOT BUILT, not fixed.
+  whose send is still open) is written under NOT BUILT, not fixed. Changed later, in the last
+  extras round: fixed, with a test for the exact race and a scenario that fails on `v1.1`.
 - Decided: I had not sent questions to Pentice, so "never twice" and the public `GET /:code` are
   stated as my own assumptions.
 

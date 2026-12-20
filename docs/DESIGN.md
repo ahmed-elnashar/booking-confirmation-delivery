@@ -1,7 +1,7 @@
 # Design
 
-The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 12 came with
-the extras round after `v1.0`.
+The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 13 came with
+the extras rounds after `v1.0`.
 
 ## The two processes
 
@@ -102,6 +102,13 @@ slowed down. A badly formed code does not count either: it can never hit, and a 
 booking, unique codes, same code and guest on both, a `DELIVERED` delivery has a time and no lease.
 `npm run chaos` ends with that check plus the devices' side: every delivered message is on its
 guest's device exactly once.
+
+**13. "I am online" also reaches a send that is open.**
+When a device says it is online, its waiting deliveries become due at once. A delivery whose send
+is open at that moment (the request is failing, or it was accepted and the ack is not here) cannot
+be touched: the send owns it. So the call only leaves a mark on it. If that send then fails or
+gets no ack, the retry goes out at once and the mark is gone. One early retry per call, then the
+normal backoff again, so a device that keeps failing cannot turn this into a tight loop.
 
 ## What this does not handle
 
