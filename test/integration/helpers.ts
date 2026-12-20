@@ -1,0 +1,33 @@
+import type { FastifyInstance } from 'fastify';
+import { loadConfig } from '../../src/config';
+import { buildServer } from '../../src/server';
+import { MemoryStore } from '../../src/store/memory-store';
+import type { Store } from '../../src/types';
+
+export const testConfig = { ...loadConfig({}), store: 'memory' as const };
+
+export function makeApp(options: { store?: Store; generateCode?: () => string; now?: () => number } = {}) {
+  const store = options.store ?? new MemoryStore();
+  const app = buildServer({
+    config: testConfig,
+    store,
+    generateCode: options.generateCode,
+    now: options.now,
+    logger: false,
+  });
+  return { app, store };
+}
+
+export function postBooking(app: FastifyInstance, body: unknown) {
+  return app.inject({ method: 'POST', url: '/bookings', payload: body as object });
+}
+
+/** A code generator that hands out the given codes in order and fails loudly when it runs out. */
+export function codes(...list: string[]): () => string {
+  let i = 0;
+  return () => {
+    const code = list[i++];
+    if (code === undefined) throw new Error('test code generator ran out of codes');
+    return code;
+  };
+}

@@ -47,6 +47,8 @@ The delivery timeline of one booking. `404` if the reservation is unknown.
 `200`: `{ "reservationId", "messageId", "status", "attempts", "stuck", "createdAt", "deliveredAt",
 "nextAttemptAt", "history": [ { "attempt", "sentAt", "outcome", "httpStatus", "latencyMs", "error" } ] }`
 
+All times are ISO 8601 strings. `nextAttemptAt` is `null` once the delivery is DELIVERED.
+
 The confirmation code is **not** in this response. Whoever made the booking can read this, and the
 code must only reach the guest.
 
