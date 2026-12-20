@@ -120,8 +120,10 @@ PENDING --late ack--> DELIVERED
 
 When a message arrives at `POST /devices/:guest/inbox`:
 
-1. Bad or missing signature: `401`, nothing is stored.
-2. Then the device mode decides:
+1. If the device is unreachable right now (`offline`, or `flaky` and this request is dropped): `503`.
+   Nothing is checked or stored, like a phone that is switched off.
+2. Bad or missing signature: `401`, nothing is stored.
+3. Then the device mode decides:
 
 | Mode | Answer | Stores the message | Sends the ack |
 |---|---|---|---|
@@ -131,7 +133,7 @@ When a message arrives at `POST /devices/:guest/inbox`:
 | `lose-ack` | `200` | yes | never |
 | `slow-ack` | `200` | yes | after `slowAckMs` |
 
-3. Storing drops repeats: a `messageId` the device already has is **not shown again**. The device
+4. Storing drops repeats: a `messageId` the device already has is **not shown again**. The device
    counts it in `received`, leaves `displayed` as it is, and still acks it (by the mode rules).
 
 So: `received` = every arrival that was stored or matched a stored message, `displayed` = unique
