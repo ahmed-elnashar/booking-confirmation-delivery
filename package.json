@@ -9,6 +9,7 @@
   "scripts": {
     "start": "tsx src/main.ts",
     "start:guest": "tsx guest-sim/main.ts",
+    "demo": "tsx scripts/demo.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
     "test": "vitest run",
