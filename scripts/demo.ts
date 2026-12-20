@@ -82,9 +82,10 @@ export async function runDemo(print: (line: string) => void = console.log): Prom
     print(err instanceof DemoError ? `DEMO FAILED: ${err.message}` : `DEMO FAILED: ${String(err)}`);
     return false;
   } finally {
-    // Same order as src/main.ts: stop taking requests, let open sends end, then the store.
-    if (server) await server.close();
+    // Same order as src/shutdown.ts, without its wait for late acks (the story has ended by now):
+    // stop sending, then stop taking requests, then the store.
     if (dispatcher) await dispatcher.stop();
+    if (server) await server.close();
     await store.close();
     await sim.close();
   }
