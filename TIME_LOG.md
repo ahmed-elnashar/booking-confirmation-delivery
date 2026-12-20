@@ -20,7 +20,9 @@ Only active time counts. Breaks between sessions are not in the total.
 | 1 | Checkpoint: Ahmed reads the core diff and decides on 7 design points | 2026-12-20 19:21 | 19:39 | 18 |
 | 1 | Fixes from Ahmed's review, PR 1 opened, debate review started | 2026-12-20 19:39 | 19:41 | 2 |
 | 1 | Lane C (delivery engine) runs; meanwhile checkpoint fixes, review rounds 1 and 2 on PR 1, merge of PR 1 | 2026-12-20 19:41 | 19:55 | 14 |
-| 1 | Review of Lane C, rebase onto main, PR 2 | 2026-12-20 19:55 | | |
+| 1 | Review of Lane C, rebase onto main | 2026-12-20 19:55 | 19:57 | 2 |
+| 1 | Checkpoint: Ahmed reads the delivery engine and decides on 7 design points | 2026-12-20 19:57 | 20:11 | 14 |
+| 1 | PR 2 opened, debate review started; Lane C2 (three checkpoint changes), Lane D (health, metrics, demo, Docker) and Lane E (guest UI) run in parallel | 2026-12-20 20:11 | | |
 
 Not timed by `date`: reading the brief and writing the plan before session 1. Ahmed adds that time
 to the total by hand.
