@@ -19,6 +19,9 @@ describe('loadConfig', () => {
       alertAfterAttempts: 10,
       claimBatch: 50,
       shutdownGraceMs: 3000,
+      opsToken: '',
+      lookupMissLimit: 10,
+      lookupMissWindowMs: 60000,
     });
   });
 
@@ -39,6 +42,9 @@ describe('loadConfig', () => {
       ALERT_AFTER_ATTEMPTS: '3',
       CLAIM_BATCH: '5',
       SHUTDOWN_GRACE_MS: '0',
+      OPS_TOKEN: 't',
+      LOOKUP_MISS_LIMIT: '0',
+      LOOKUP_MISS_WINDOW_MS: '500',
     });
     expect(config).toEqual({
       port: 8080,
@@ -56,6 +62,9 @@ describe('loadConfig', () => {
       alertAfterAttempts: 3,
       claimBatch: 5,
       shutdownGraceMs: 0,
+      opsToken: 't',
+      lookupMissLimit: 0,
+      lookupMissWindowMs: 500,
     });
   });
 

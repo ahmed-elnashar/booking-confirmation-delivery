@@ -10,6 +10,9 @@ export interface BookingRoutesOptions {
   store: Store;
   generateCode: () => string;
   now: () => number;
+  /** Failed lookups one IP may make per window. 0 turns the limit off. See PROTOCOL, GET /:code. */
+  lookupMissLimit: number;
+  lookupMissWindowMs: number;
 }
 
 const createBookingBody = z.object({

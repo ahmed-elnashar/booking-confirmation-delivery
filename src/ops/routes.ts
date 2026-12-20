@@ -4,6 +4,8 @@ import type { Delivery, Store } from '../types';
 export interface OpsRoutesOptions {
   store: Store;
   now: () => number;
+  /** Empty means the `/ops/*` routes are off. See PROTOCOL, "Ops routes". */
+  opsToken: string;
 }
 
 export interface Metrics {
