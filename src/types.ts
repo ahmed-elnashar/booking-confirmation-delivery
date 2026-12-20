@@ -124,8 +124,10 @@ export interface Store {
 export interface Config {
   /** PORT, default 3000. */
   port: number;
-  /** STORE, 'file' (default) or 'memory'. */
-  store: 'file' | 'memory';
+  /** STORE, 'file' (default), 'memory' or 'pg'. */
+  store: 'file' | 'memory' | 'pg';
+  /** DATABASE_URL. Only used with STORE=pg. */
+  databaseUrl: string;
   /** DATA_FILE, default './data/store.json'. */
   dataFile: string;
   /** STORE_LATENCY_MS, default 0. Every store call waits a random 0..N ms first. */

@@ -3,8 +3,8 @@ import type { Config } from './types';
 
 function readStoreKind(env: Env): Config['store'] {
   const value = readString(env, 'STORE', 'file');
-  if (value !== 'file' && value !== 'memory') {
-    throw new Error(`STORE must be "file" or "memory", got "${value}"`);
+  if (value !== 'file' && value !== 'memory' && value !== 'pg') {
+    throw new Error(`STORE must be "file", "memory" or "pg", got "${value}"`);
   }
   return value;
 }
@@ -13,6 +13,7 @@ export function loadConfig(env: Env = process.env): Config {
   const config: Config = {
     port: readNumber(env, 'PORT', 3000, { integer: true }),
     store: readStoreKind(env),
+    databaseUrl: readString(env, 'DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/bookings'),
     dataFile: readString(env, 'DATA_FILE', './data/store.json'),
     storeLatencyMs: readNumber(env, 'STORE_LATENCY_MS', 0),
     guestBaseUrl: readString(env, 'GUEST_BASE_URL', 'http://localhost:4000'),
