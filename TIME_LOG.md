@@ -11,8 +11,8 @@ Only active time counts. Breaks between sessions are not in the total.
 |---|---|---|---|
 | Before 1 (reading the brief) | | | about 5 |
 | 1 | 2026-12-20 19:04 | 21:02 | 116 |
-| 2 | 2026-12-20 21:10 | 21:28 | 18 |
-| Total | | | about 139 |
+| 2 | 2026-12-20 21:10 | in progress at v1.1 | about 28 at 21:38 |
+| Total at v1.1 | | | about 149 |
 
 ## Phases inside the sessions
 
@@ -35,7 +35,7 @@ Only active time counts. Breaks between sessions are not in the total.
 | 2 | Extras round: contract for ops routes, lookup limit, chaos and reconcile scripts; three briefs; three worktrees | 2026-12-20 21:10 | 21:13 | 3 |
 | 2 | Lanes F (ops routes), G (lookup limit), H (chaos, reconcile) run in parallel; meanwhile two new QA scenarios (S12, S13), review of each diff, three fixes, three real chaos runs, all 13 scenarios | 2026-12-20 21:13 | 21:27 | 14 |
 | 2 | Documents: README, design page, QA page with the chaos numbers, logs, defense notes | 2026-12-20 21:27 | 21:28 | 1 |
-| 2 | Checkpoint: Ahmed reads the extras | 2026-12-20 21:28 | | |
+| 2 | Ahmed's checks on PR 5 (Docker with OPS_TOKEN, S13 settings), all 13 scenarios again, PR 5 opened and reviewed, TIME SPENT as a session table. In parallel: contract and three briefs for the next extras | 2026-12-20 21:28 | in progress | |
 
 Before session 1: reading the brief, about 5 minutes (Ahmed's estimate, not from `date`). The design
 plan was drafted by an AI session while Ahmed was away and is not counted.

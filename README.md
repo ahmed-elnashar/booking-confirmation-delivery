@@ -241,47 +241,19 @@ before a commit, and the QA scenarios run against real processes with curl.
 
 ## TIME SPENT
 
-About 2 hours and 19 minutes in total, inside the 4-hour box.
-
-| When | Start | End | Minutes |
+| Session | Start to end (Cairo) | Minutes | What |
 |---|---|---|---|
-| Before session 1: reading the brief | | | about 5 |
-| Session 1: the core, the delivery engine, the first extras, the documents, tag `v1.0` | 2026-12-20 19:04 | 21:02 | 116 |
-| Session 2: the extras round (ops routes, lookup limit, chaos run, reconciliation) | 2026-12-20 21:10 | 21:28 | 18 |
-| Total | | | about 139 |
+| Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
+| 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents (`v1.0`) |
+| 2 | 2026-12-20 21:10 to in progress at `v1.1` | about 28 at 21:38, when this line was written | Ops extras (`v1.1`). Still running: metrics, a gap fix, a Postgres store (`v1.2`) |
+| **Total at `v1.1`** | | **about 149** (2 h 29 min) | 5 + 116 + 28 |
 
-The session times come from `date` on my machine, logged as I went in [TIME_LOG.md](TIME_LOG.md).
-The design plan was drafted by an AI session while I was away, so it is not in my time. A 2-minute
-wait with no work (20:37 to 20:39) is left out of session 1. The last merge and the tag came right
-after the end of each session and are not counted.
-
-What the 116 minutes of session 1 went into:
-
-| What | Minutes |
-|---|---|
-| Setup: repo, tooling, shared types, the protocol document | 7 |
-| Core (bookings API, store, device simulator), built by two AI sessions in parallel, and the review of both | 10 |
-| My read of the core diff and my decisions on it | 18 |
-| Delivery engine built by an AI session. Meanwhile: fixes from my read, two review rounds and the merge of PR 1 | 16 |
-| Review of the delivery engine | 2 |
-| My read of the delivery engine and my decisions on it | 14 |
-| PR 2 opened, three changes from my read, the extras built in parallel, QA scripts written | 7 |
-| Code reviews and their fixes, QA dry run, browser test (two passes) with page fixes, Docker run, first drafts of the docs | 19 |
-| PR 2 merged, PR 3 with two review rounds, final QA run, README, design page, QA page | 10 |
-| My read of PR 3, then PR 3 merged, PR 4 opened and reviewed | 6 |
-| My read of the README, the design page, the QA page and my defense notes. Meanwhile a fresh clone from GitHub ran HOW TO RUN | 7 |
-
-What the 18 minutes of session 2 went into:
-
-| What | Minutes |
-|---|---|
-| Contract for the four extras (settings, wiring, protocol), three briefs | 3 |
-| Three AI sessions build in parallel. Meanwhile: two new QA scenarios, review of each diff, three fixes, real chaos runs, all 13 scenarios | 14 |
-| Documents: README, design page, QA page with the chaos numbers, logs | 1 |
-
-One thing to read this number honestly: several AI sessions worked at the same time, and reviews
-ran in the background while I read diffs. So this is my wall-clock time, not the sum of what the
-machines did.
+Breaks and waiting are left out: session 1 is 118 minutes on the clock minus a 2-minute wait with no
+work (20:37 to 20:39), and the 8 minutes between the sessions are not counted. This table is updated
+in every pull request before its merge, and the next one sets the real end of session 2 and the
+final total. The times come from `date` on my machine, and [TIME_LOG.md](TIME_LOG.md) has every
+phase. Several AI sessions worked at the same time, so this is my wall-clock time, not the sum of
+what the machines did.
 
 ## DESIGN
 
