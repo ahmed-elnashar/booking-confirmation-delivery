@@ -51,6 +51,12 @@ export interface Delivery {
   deliveredAt: string | null;
   /** The last attempts, oldest first. Capped at HISTORY_LIMIT entries. */
   history: DeliveryAttempt[];
+  /**
+   * Epoch ms. Set when the device said "I am online" while a send to it was open (IN_FLIGHT).
+   * If that send then fails or gets no ack, the retry is due at once, not after a backoff.
+   * Cleared when the delivery leaves IN_FLIGHT. Missing or null means not set.
+   */
+  wokenAt?: number | null;
 }
 
 export const HISTORY_LIMIT = 50;
