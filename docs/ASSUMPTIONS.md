@@ -5,8 +5,7 @@ The full list, with the reason for each. The README has the short version.
 The brief says no database. The default uses none; Postgres is an optional extra behind `STORE=pg`
 to show the production path.
 
-The brief lets me define the rest. I did not send questions to Pentice, so every point here is my
-own reading.
+The brief left these open, so I chose:
 
 1. **The channel is a signed webhook to the guest's device, and the ack is a separate call back.**
    The server POSTs the confirmation to the device. A `200` from the device only means the network

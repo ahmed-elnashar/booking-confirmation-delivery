@@ -159,9 +159,10 @@ take minutes. Every endpoint and the message format: [docs/PROTOCOL.md](docs/PRO
 The brief says no database. The default uses none; Postgres is an optional extra behind `STORE=pg`
 to show the production path.
 
-The brief lets me define the rest. I did not send questions to Pentice, so every point here is my
-own reading. These are the ones that shape the design. All 21, with the reason for each:
+These are the choices that shape the design. All 21, with the reason for each:
 [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
+
+The brief left these open, so I chose:
 
 - **The channel is a signed webhook to the guest's device, and the ack is a separate call back.**
   A `200` from the device only means the network carried the message. Only the ack call counts as
@@ -265,39 +266,44 @@ the sandbox before a commit, and the QA scenarios run against real processes wit
 
 ## TIME SPENT
 
-The total is over the 4 hours: 291 minutes (4 h 51 min). Every minute is counted, in two parts.
-The build to `v1.2` took 3 h 32 min. After it I spent 79 more minutes on a demo video, a last
-review, its fixes, and this README.
+The brief's core was done and tagged `v1.0` at 124 minutes. The total is over the 4 hours:
+287 minutes (4 h 47 min). Every row below is counted, in two parts. The build to `v1.2` took
+3 h 32 min. After it I spent 75 more minutes on a demo video, a last review, its fixes, and this
+README.
 
 **Build to `v1.2`: 212 minutes**
 
 | Session | Start to end (Cairo) | Minutes | What |
 |---|---|---|---|
-| Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
+| Pre | not timed | about 5 | An AI session drafted the plan before I started. I read the brief and the plan in about 5 minutes |
 | 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents |
-| 1, tag | 2026-12-20 21:02 to 21:05 | 3 | Merge of the last pull request, check on a fresh clone, tag `v1.0` |
+| 1, tag | 2026-12-20 21:02 to 21:05 | 3 | Merge of the last pull request, check on a fresh clone, tag `v1.0` (124 minutes so far) |
 | 2 | 2026-12-20 21:10 to 22:38 | 88 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console, merge and tag `v1.2` |
 | **Sum** | | **212** (3 h 32 min) | 5 + 116 + 3 + 88 |
 
-**After `v1.2`: 79 minutes**
+**After `v1.2`: 75 minutes**
 
 | What | Start to end (Cairo) | Minutes |
 |---|---|---|
 | A demo video of `v1.2`: a new recording of the ops console, cut and captioned | 2026-12-20 22:41 to 22:57 | 16 |
 | A read-only review of `v1.2` as a reviewer would do it, and reading its findings | 2026-12-20 22:57 to 23:08 | 11 |
 | The fixes from that review: the server refuses known secrets, `pg` optional, the documents corrected, two diagrams drafted, all checks and scenarios again | 2026-12-20 23:08 to 23:31 | 23 |
-| This README in a shorter order, the diagrams, a check of how it shows on github.com in light and dark | 2026-12-20 23:31 to 23:50 | 19 |
-| The last pull request: review, merge, tag `v1.3`, check on a fresh clone. **An estimate**, written before it happened | from 23:50 | 10 |
-| **Sum** | | **79** |
+| This README in a shorter order, the diagrams, a check of how it shows on github.com in light and dark | 2026-12-20 23:31 to 23:48 | 17 |
+| The last pull request: review, merge, tag `v1.3`, check on a fresh clone, cleanup | 2026-12-20 23:48 to 23:56 | 8 |
+| **Sum** | | **75** |
 
-**Total: 291 minutes (4 h 51 min)** = 212 + 79. The last 10 of them are an estimate.
+**Total: 287 minutes (4 h 47 min)** = 212 + 75.
 
-What is not in it: the breaks between the blocks (21:05 to 21:10 and 22:38 to 22:41), and one
-2-minute wait with no work in session 1 (20:37 to 20:39), so session 1 is 118 minutes on the clock
-and 116 counted. The last 4 minutes of session 2 (22:34 to 22:38) include about one minute of
-waiting for CI, and that minute is counted. The times come from `date` on my machine, and
-[TIME_LOG.md](TIME_LOG.md) has every phase. Several AI sessions worked at the same time, so this
-is my wall-clock time, not the sum of what the machines did.
+The tag `v1.3` shows 291 here. Its last row was an estimate of 10 minutes, written before the
+work, and the row before it ended 2 minutes early. These are the measured numbers.
+
+What is not in it: the breaks between the blocks (21:05 to 21:10 and 22:38 to 22:41), one 2-minute
+wait with no work in session 1 (20:37 to 20:39), so session 1 is 118 minutes on the clock and 116
+counted, and the few minutes after the tag `v1.3` for correcting this table. The last 4 minutes of
+session 2 (22:34 to 22:38) include about one minute of waiting for CI, and that minute is counted.
+The times come from `date` on my machine, and [TIME_LOG.md](TIME_LOG.md) has every phase. Several
+AI sessions worked at the same time, so this is my wall-clock time, not the sum of what the
+machines did.
 
 ## DESIGN
 

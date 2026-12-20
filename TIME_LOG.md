@@ -16,10 +16,10 @@ blocks are not.
 | After `v1.2` | Demo video | 2026-12-20 22:41 | 22:57 | 16 |
 | After `v1.2` | Final review and reading its findings | 2026-12-20 22:57 | 23:08 | 11 |
 | After `v1.2` | Fixes from the review | 2026-12-20 23:08 | 23:31 | 23 |
-| After `v1.2` | README polish and render check | 2026-12-20 23:31 | 23:50 | 19 |
-| After `v1.2` | Last pull request, merge, tag `v1.3`, fresh clone (an estimate, written before it happened) | 2026-12-20 23:50 | | 10 |
-| After `v1.2` | Sum | | | 79 |
-| Total | | | | 291 |
+| After `v1.2` | README polish and render check | 2026-12-20 23:31 | 23:48 | 17 |
+| After `v1.2` | Last pull request, merge, tag `v1.3`, fresh clone, cleanup | 2026-12-20 23:48 | 23:56 | 8 |
+| After `v1.2` | Sum | | | 75 |
+| Total | | | | 287 |
 
 ## Phases inside the sessions
 
@@ -53,11 +53,17 @@ blocks are not.
 | After | Read-only review of `v1.2`: own pass on correctness and security, four AI reviewers, a debate review, the test suite six times; then Ahmed reads the findings and decides | 2026-12-20 22:57 | 23:08 | 11 |
 | After | Fixes: one session for the code (secrets fail closed, Docker, `pg` optional, CI), the orchestrator for the documents and the defense notes, two sessions for new diagram files; then gates, chaos on both stores, 15 scenarios, Docker check | 2026-12-20 23:08 | 23:31 | 23 |
 
-| After | README polish: three sentences, the system diagram with six steps, the video, a results table, then the five headings in a short form; the long lists moved to `docs/`; pushed to the branch and looked at on github.com in light and dark (SVG, GIF, both Mermaid diagrams); Ahmed reads the screenshots and decides; the state diagram moved to `docs/diagrams.md` | 2026-12-20 23:31 | 23:50 | 19 |
-| After | Pull request 7, one debate review round, merge, tag `v1.3`, check on a fresh clone, cleanup. An estimate, written before it happened, so that the tag carries a number | 2026-12-20 23:50 | | 10 |
+| After | README polish: three sentences, the system diagram with six steps, the video, a results table, then the five headings in a short form; the long lists moved to `docs/`; pushed to the branch and looked at on github.com in light and dark (SVG, GIF, both Mermaid diagrams); Ahmed reads the screenshots and decides; the state diagram moved to `docs/diagrams.md`; final commit and pull request 7 opened (23:48:25) | 2026-12-20 23:31 | 23:48 | 17 |
+| After | Pull request 7: CI on both jobs, one debate review round (0 findings), merge (23:53:50), tag `v1.3`, check on a fresh clone of the tag (done 23:55:01), cleanup of the worktrees and the test container (done 23:55:40) | 2026-12-20 23:48 | 23:56 | 8 |
 
-Before session 1: reading the brief, about 5 minutes (Ahmed's estimate, not from `date`). The design
-plan was drafted by an AI session while Ahmed was away and is not counted.
+The tag `v1.3` carries 291 minutes: its last row was an estimate of 10, written before the work, and
+the row before it was written as ending 23:50. Measured afterwards they are 17 and 8, so the total
+is 287. Corrected on `main` after the tag, without a new tag. The minutes of that correction are
+not counted.
+
+Before session 1: an AI session drafted the plan before Ahmed started. He read the brief and the
+plan in about 5 minutes (his number, not from `date`). `v1.0` was tagged at 5 + 116 + 3 = 124
+minutes.
 
 The 2-minute wait (20:37 to 20:39) is not in the 116 minutes. The breaks 21:05 to 21:10 and 22:38
 to 22:41 are not counted. The last row of session 2 (22:34 to 22:38) includes about one minute of
