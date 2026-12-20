@@ -100,6 +100,55 @@ describe('POST /devices/:guest/online', () => {
     expect(d.wokenAt ?? null).toBeNull();
   });
 
+  it('still counts when the open send fails between the read and the write: the retry is due now', async () => {
+    // The route listed the delivery as IN_FLIGHT. Before its write, the send fails and the dispatcher
+    // puts the delivery back to PENDING with a backoff.
+    class RacyStore extends MemoryStore {
+      override async listDeliveries() {
+        const listed = await super.listDeliveries();
+        await this.updateDelivery('msg-1', { states: ['IN_FLIGHT'] }, () => ({
+          state: 'PENDING',
+          leaseUntil: null,
+          nextAttemptAt: LATER,
+        }));
+        return listed;
+      }
+    }
+    const store = new RacyStore();
+    const { app } = makeApp({ store, now: () => NOW });
+    apps.push(app);
+    await addDelivery(store, 1, { guest: 'ana@example.com', state: 'IN_FLIGHT', attempts: 1, leaseUntil: LATER });
+
+    expect((await online(app, 'ana@example.com')).statusCode).toBe(204);
+
+    const d = (await store.getDelivery('msg-1'))!;
+    expect(d).toMatchObject({ state: 'PENDING', attempts: 1, nextAttemptAt: NOW });
+    expect(d.wokenAt ?? null).toBeNull();
+  });
+
+  it('marks a send that started between the read and the write of a waiting delivery', async () => {
+    // The route listed the delivery as PENDING with a backoff. Before its write, the dispatcher claims it.
+    class RacyStore extends MemoryStore {
+      override async listDeliveries() {
+        const listed = await super.listDeliveries();
+        await this.updateDelivery('msg-1', { states: ['PENDING'] }, (d) => ({
+          state: 'IN_FLIGHT',
+          attempts: d.attempts + 1,
+          leaseUntil: LATER,
+        }));
+        return listed;
+      }
+    }
+    const store = new RacyStore();
+    const { app } = makeApp({ store, now: () => NOW });
+    apps.push(app);
+    await addDelivery(store, 1, { guest: 'ana@example.com', attempts: 1, nextAttemptAt: LATER });
+
+    expect((await online(app, 'ana@example.com')).statusCode).toBe(204);
+
+    expect(await store.getDelivery('msg-1')).toMatchObject({ state: 'IN_FLIGHT', attempts: 2, wokenAt: NOW });
+  });
+
   it('writes nothing for deliveries that are already due, so a repeated call costs no store write', async () => {
     const { app, store } = await setup();
     await addDelivery(store, 1, { guest: 'ana@example.com', nextAttemptAt: NOW - 10 });

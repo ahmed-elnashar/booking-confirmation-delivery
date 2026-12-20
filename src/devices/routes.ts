@@ -39,25 +39,26 @@ export const deviceRoutes: FastifyPluginAsync<DeviceRoutesOptions> = async (app,
 
     const at = now();
     // The guest is compared exactly: it is the same string the device was addressed with.
-    // Only deliveries that are still waiting out a backoff. One that is already due would be written
-    // back unchanged, and every store write saves the whole file.
-    const ofGuest = (await store.listDeliveries()).filter((d) => d.guest === guest);
-    const pending = ofGuest.filter((d) => d.state === 'PENDING' && d.nextAttemptAt > at);
-    for (const delivery of pending) {
-      // Compare-and-set, so a delivery that was claimed or acked in the meantime is left alone. Math.min
-      // keeps an already overdue delivery at its place in the claim order.
-      await store.updateDelivery(delivery.messageId, { states: ['PENDING'] }, (current) => ({
-        nextAttemptAt: Math.min(current.nextAttemptAt, at),
-      }));
-    }
-    // An already marked send keeps its mark, so a repeated call costs no write here either.
-    const open = ofGuest.filter((d) => d.state === 'IN_FLIGHT' && typeof d.wokenAt !== 'number');
-    for (const delivery of open) {
-      // Matching on attempts puts the mark on the send that was open when the device called, never on
-      // a later one.
-      await store.updateDelivery(delivery.messageId, { states: ['IN_FLIGHT'], attempts: delivery.attempts }, () => ({
-        wokenAt: at,
-      }));
+    // Only deliveries this call can help: one still waiting out a backoff, or one with a send open
+    // that is not marked yet. Anything else would be written back unchanged, and with the file store
+    // every write saves the whole file. So a repeated call costs no write.
+    const seen = (await store.listDeliveries()).filter(
+      (d) =>
+        d.guest === guest &&
+        ((d.state === 'PENDING' && d.nextAttemptAt > at) || (d.state === 'IN_FLIGHT' && typeof d.wokenAt !== 'number')),
+    );
+    for (const delivery of seen) {
+      // One compare-and-set for both states, and the callback decides on the state it finds, not on
+      // the one that was listed. A send can fail (or a delivery can be claimed) between the list and
+      // this write, and the call must still count: the device said it is reachable now.
+      await store.updateDelivery(delivery.messageId, { states: ['PENDING', 'IN_FLIGHT'] }, (current) => {
+        // Math.min keeps an already overdue delivery at its place in the claim order.
+        if (current.state === 'PENDING') return { nextAttemptAt: Math.min(current.nextAttemptAt, at) };
+        // A send is open: mark it. Not if it is a newer send than the one listed as open, because
+        // then the listed one already failed, backed off and was sent again without this call.
+        const newerSend = delivery.state === 'IN_FLIGHT' && current.attempts !== delivery.attempts;
+        return newerSend ? {} : { wokenAt: at };
+      });
     }
     return reply.code(204).send();
   });
