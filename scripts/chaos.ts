@@ -14,6 +14,7 @@ import { createDispatcher } from '../src/delivery/dispatcher';
 import { reconcile, type ReconcileResult, type ReconcileSnapshot } from '../src/reconcile';
 import { buildServer } from '../src/server';
 import { readNumber, type Env } from '../src/shared/env';
+import { nearestRank } from '../src/shared/percentiles';
 import { FileStore } from '../src/store';
 import type { Config } from '../src/types';
 import { formatResult, readStoreFile } from './reconcile';
@@ -110,12 +111,6 @@ export function mulberry32(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
-}
-
-/** Nearest-rank percentile of a sorted list: the value at rank ceil(p / 100 * n). */
-export function nearestRank(sorted: number[], p: number): number {
-  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
-  return sorted[rank - 1]!;
 }
 
 export function spread(values: number[]): Spread | null {

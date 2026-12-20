@@ -116,7 +116,7 @@ nothing extra.
 - `/metrics`: `200` `{ "pending", "inFlight", "delivered", "stuck", "attemptsTotal", "oldestPendingAgeSeconds",
   "timeToDeliveredMs", "attemptsPerDelivery" }`.
   - `timeToDeliveredMs` is `{ "p50", "p95" }` in milliseconds, from `createdAt` to `deliveredAt`, over
-    every `DELIVERED` delivery in the store. `null` when nothing is delivered yet.
+    every `DELIVERED` delivery in the store, never negative. `null` when nothing is delivered yet.
   - `attemptsPerDelivery` is `{ "p50", "p95" }`, the number of sends a delivered confirmation needed.
     `null` when nothing is delivered yet.
   - Percentiles use the nearest-rank method: the value at rank `ceil(p / 100 * n)` of the sorted list.
