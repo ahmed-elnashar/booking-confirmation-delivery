@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Guest device simulator</title>
+    <!-- An empty icon, so the browser does not ask the server for /favicon.ico. -->
+    <link rel="icon" href="data:," />
     <style>
       * {
         box-sizing: border-box;
@@ -142,13 +144,32 @@
       .muted {
         color: #4b5563;
       }
+      /* One card per row: the inbox table needs the full width to show every column. */
       #devices {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+        grid-template-columns: 1fr;
         gap: 12px;
       }
       #devices .card {
         margin: 0;
+      }
+      @media (max-width: 640px) {
+        .row label {
+          flex: 1 1 100%;
+        }
+        .row label input {
+          width: 100%;
+        }
+        th,
+        td {
+          white-space: normal;
+          padding: 4px;
+        }
+        /* The time of the first arrival is the least useful column on a phone. */
+        th:nth-child(3),
+        td:nth-child(3) {
+          display: none;
+        }
       }
     </style>
   </head>
