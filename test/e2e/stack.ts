@@ -8,6 +8,7 @@ import type { DeviceMode, DeviceView } from '../../guest-sim/devices';
 import { loadConfig } from '../../src/config';
 import { createDispatcher, type Dispatcher, type DispatcherLog } from '../../src/delivery/dispatcher';
 import { buildServer } from '../../src/server';
+import { randomSecretsEnv } from '../../src/shared/secrets';
 import { FileStore, MemoryStore } from '../../src/store';
 import type { Config, DeliveryAttempt, DeliveryState, Store } from '../../src/types';
 
@@ -92,7 +93,8 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   // The two sides need each other's address. The sim starts first; its serverBaseUrl is filled in
   // once the server listens. The sim reads it on every call, so a restarted server on a new port
   // is picked up too.
-  const baseConfig: Config = { ...loadConfig({}), ...E2E_TIMINGS, store: kind, ...options.config };
+  // Fresh random secrets per stack, shared by the server and the sim: no test leans on a known value.
+  const baseConfig: Config = { ...loadConfig(randomSecretsEnv()), ...E2E_TIMINGS, store: kind, ...options.config };
   const simConfig: GuestSimConfig = {
     port: 0,
     serverBaseUrl: 'http://127.0.0.1:1',

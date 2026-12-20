@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import pg from 'pg';
+import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../../src/store/file-store';
 import { MemoryStore } from '../../src/store/memory-store';
-import { PgStore } from '../../src/store/pg-store';
+import type { PgStore as PgStoreClass } from '../../src/store/pg-store';
 import type { Booking, Delivery, DeliveryPatch, Store } from '../../src/types';
 
 function pair(
@@ -458,7 +458,10 @@ describe('FileStore', () => {
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
 // Runs only with a database: TEST_DATABASE_URL=postgres://... npm test
+// `pg` is an optional dependency, so pg-store and pg are imported here, inside the guarded block:
+// without a database this file still loads when `pg` is not installed.
 describe.skipIf(!databaseUrl)('PgStore', () => {
+  let PgStore: typeof PgStoreClass;
   let admin: pg.Pool;
   const schemas: string[] = [];
 
@@ -471,8 +474,10 @@ describe.skipIf(!databaseUrl)('PgStore', () => {
   const open = (schema: string, options: { latencyMs?: number } = {}) =>
     PgStore.open({ connectionString: databaseUrl!, schema, ...options });
 
-  beforeAll(() => {
-    admin = new pg.Pool({ connectionString: databaseUrl });
+  beforeAll(async () => {
+    ({ PgStore } = await import('../../src/store/pg-store'));
+    const { default: pgModule } = await import('pg');
+    admin = new pgModule.Pool({ connectionString: databaseUrl });
   });
 
   // Runs after the contract's own afterEach, so its stores are closed by then.

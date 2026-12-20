@@ -6,11 +6,31 @@ on:
   pull_request:
 
 jobs:
+  # The default setup: no database and no `pg` package. The Postgres store tests skip here, as expected.
   gates:
+    name: 'Gates (default: no database)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Not `npm ci --omit=optional`: that also drops the native binary vitest needs (an optional
+      # dependency of rolldown). So `pg` is removed by hand, to prove the default path never loads it.
+      - run: rm -rf node_modules/pg
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  # The optional extra: the same tests on a real Postgres, so the PgStore contract tests run too.
+  postgres:
+    name: 'Postgres store (optional extra)'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
-      # For the PgStore contract tests, so CI runs every test (none skipped).
       postgres:
         image: postgres:17-alpine
         env:
@@ -31,8 +51,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
       # The Postgres store tests skip themselves when there is no database. Here there is one, so a
       # skipped test means they did not run: that fails the job instead of passing quietly.
       - name: npm test (with the Postgres store tests, none may be skipped)

@@ -1,8 +1,9 @@
 import { loadConfig } from '../../src/config';
 import type { Booking, Config, Delivery, Store } from '../../src/types';
+import { TEST_SECRETS } from '../secrets';
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
-  return { ...loadConfig({}), store: 'memory', guestBaseUrl: 'http://guest.test', ...overrides };
+  return { ...loadConfig(TEST_SECRETS), store: 'memory', guestBaseUrl: 'http://guest.test', ...overrides };
 }
 
 export function makeDelivery(overrides: Partial<Delivery> = {}): Delivery {

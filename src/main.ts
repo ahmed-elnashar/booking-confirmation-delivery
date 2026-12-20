@@ -1,13 +1,32 @@
-import { loadConfig } from './config';
+import { loadConfig, SERVER_SECRETS } from './config';
 import { createDispatcher } from './delivery/dispatcher';
 import { buildServer } from './server';
+import { demoSecretsUsed } from './shared/secrets';
 import { shutdown } from './shutdown';
 import { createStore } from './store';
+import type { Config, Store } from './types';
 
-const config = loadConfig();
-const store = await createStore(config);
+// A missing secret, a bad setting or a store that cannot open ends the start with one line on
+// stderr and exit code 1, no stack trace: the message says what to fix and never holds a value.
+let config: Config;
+let store: Store;
+try {
+  config = loadConfig();
+  store = await createStore(config);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
 const app = buildServer({ config, store });
 const dispatcher = createDispatcher({ store, config, log: app.log });
+
+const demoSecrets = demoSecretsUsed(process.env, SERVER_SECRETS);
+if (demoSecrets.length > 0) {
+  app.log.warn(
+    { secrets: demoSecrets },
+    'DEV_SECRETS=1: known demo secrets are in use. Never use them outside a local demo.',
+  );
+}
 
 const address = await app.listen({ port: config.port, host: '0.0.0.0' });
 app.log.info({ address, store: config.store }, 'server started');
