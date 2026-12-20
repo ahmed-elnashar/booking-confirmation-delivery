@@ -1,19 +1,19 @@
 # QA
 
-Four layers: automated tests, scenarios against real processes, a chaos run with numbers, and a
-walk through the device page in a real browser. This page is the index. The raw evidence (logs, raw `curl` output, the
+Four layers: automated tests, scenarios against real processes, a chaos run with numbers, and
+walks through the two pages in a real browser. This page is the index. The raw evidence (logs, raw `curl` output, the
 video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 334 tests, all green, about 10 seconds, when a Postgres is at hand
-(`TEST_DATABASE_URL`). Without one it is 305: the 29 tests of the Postgres store are skipped, the
+`npm test`: 363 tests, all green, about 10 seconds, when a Postgres is at hand
+(`TEST_DATABASE_URL`). Without one it is 334: the 29 tests of the Postgres store are skipped, the
 rest is the same. CI runs all of them on every pull request, with a Postgres service.
 
 | Level | Files | Tests | What it covers |
 |---|---|---|---|
-| `test/unit` | 12 | 194 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
-| `test/integration` | 9 | 106 | The HTTP API of the server in one process, without sockets. |
+| `test/unit` | 13 | 206 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
+| `test/integration` | 10 | 123 | The HTTP API of the server in one process, without sockets. |
 | `test/guest-sim` | 2 | 22 | The simulated device and its page. |
 | `test/e2e` | 3 | 12 | Server and simulator on real sockets, short real timings, no fake timers. |
 
@@ -21,7 +21,7 @@ rest is the same. CI runs all of them on every pull request, with a Postgres ser
 
 Each scenario starts a fresh server and a fresh device simulator as two real processes, talks to
 them only with `curl`, and checks what it sees. The verdict is written by the checks, not by hand.
-Last run: commit `a50e517`, 2026-12-20 21:57:22 EET. Result: 15 of 15 PASS.
+Last run: commit `712e665`, 2026-12-20 22:20:12 EET. Result: 15 of 15 PASS.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -105,7 +105,7 @@ The same valid ack sent again changes nothing: 204 both times, deliveredAt stays
 |---|---|---|---|
 | all three acks answered 204 | `3` | `3` | PASS |
 | delivery status | `DELIVERED` | `DELIVERED` | PASS |
-| deliveredAt did not change on the repeats | `2026-12-20T19:57:48.764Z` | `2026-12-20T19:57:48.764Z` | PASS |
+| deliveredAt did not change on the repeats | `2026-12-20T20:20:38.433Z` | `2026-12-20T20:20:38.433Z` | PASS |
 
 ### S06 Idempotent POST
 
@@ -197,7 +197,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 | still PENDING 3 s after the device became reachable (no retry by itself) | `PENDING` | `PENDING` | PASS |
 | DELIVERED after the manual resend | `DELIVERED` | `DELIVERED` | PASS |
 | exactly one more attempt was made | `1` | `1` | PASS |
-| same messageId before and after | `1467e234-52fb-4dd8-9328-e698f7d03b50` | `1467e234-52fb-4dd8-9328-e698f7d03b50` | PASS |
+| same messageId before and after | `1d12166a-a74a-43be-b347-8598d7c59cc9` | `1d12166a-a74a-43be-b347-8598d7c59cc9` | PASS |
 | resend of a delivered message | `409` | `409` | PASS |
 | ana's device displayed | `1` | `1` | PASS |
 | ben's device received at least 3 more copies after 3 resends | `yes` | `yes` | PASS |
@@ -354,7 +354,9 @@ store still runs one call at a time (the same ordering promise as the file store
 delivery is still four round trips, each with its own commit. What Postgres really buys is in
 scenario S15 above: two server processes on one database.
 
-## 4. The device page in a real browser
+## 4. The two pages in a real browser
+
+### The device page
 
 The page at `http://localhost:4000` was driven with Playwright in Chromium at 1440x900: first a
 rehearsal with a trace, then a recorded pass at human speed (98 seconds), with a screenshot after
@@ -373,6 +375,28 @@ round. The page has not changed since.
 | 8. Open the `delivery timeline` link of `R123` | `DELIVERED`, no code in it | `DELIVERED`, no code | PASS |
 
 Console errors and failed requests during the recorded pass: none.
+
+### The ops console
+
+`GET /console`, driven by Playwright in a real browser at 1440x900, with a server and a device
+simulator as real processes. One flow: connect with the token, create a booking that is delivered,
+switch a second device off, create a booking for it and watch the attempts climb, open its
+timeline, switch the device on, see it delivered, try a resend on it.
+
+| Pass | Result |
+|---|---|
+| 1, before the fixes | All 7 steps could be done, but 3 defects: clicks on a row or on Resend were sometimes lost, the live log held only the console's own polling requests, and the page was 2,452 pixels high |
+| 2, after the fixes | 10 of 10 row clicks changed the selection while the row was updating, 5 of 5 Resend clicks sent a request, the live log showed the delivery lines and no polling line, a resend of a delivered message showed `409 already_delivered` next to the button. One defect left: the page was 25 pixels higher than the window |
+| 3, after the height fix | Screenshot pass only: the page is exactly 900 pixels high in a 900 pixel window, no scroll in either direction, and the detail panel scrolls inside itself. See [console.png](console.png) |
+
+Leak checks in passes 1 and 2, on the text of the whole page at the end: the full guest emails were
+not on the page (only masked, like `a***@example.com`), and the confirmation codes read from the
+simulator were not on the page. The live log shows the "device is online" call as
+`/devices/[guest]/online`.
+
+The first pass also reported two things that were not true (a backoff of 2 minutes, a `200` for a
+resend of a delivered message). Both were measured with `curl` against the running server before
+any change: 0 to 2 seconds under a 5 second cap, and `409`.
 
 ## 5. What QA found
 
@@ -393,3 +417,5 @@ Found by running the real thing, after the unit tests and two code reviews were 
 | First run of the Postgres store tests | 1 of 84 store tests failed: the update callback could change the stored delivery, because its copy shared the `history` array | Fixed with a deep copy. The session that wrote the store could not reach a database, so this was the first time any of its code ran |
 | QA scenario S15, first versions | The script hung, then reported `202/200` for two posts of one reservation as a failure | Both were mistakes in the script: it waited on the server processes, not on the two requests, and the protocol says a repeat gets `200`. The server was right |
 | `docker compose up --build`, again with the extras, on both stores | Nothing wrong. Default: file store, no database container started. With `STORE=pg` and `--profile pg`: the booking was a row in Postgres and was still found after a restart of the server container | Run by hand, not part of CI |
+| First real run of the console's live log | It showed a guest's email, inside the URL of the "device is online" call. The request log had had the same line since PR 2 | Fixed: the URL redaction now hides the contact in that path, for the log and for the stream |
+| Browser walk of the console, pass 1 | Lost clicks, a live log full of the console's own polling, a page 2,452 pixels high | All three fixed, then checked in pass 2 |

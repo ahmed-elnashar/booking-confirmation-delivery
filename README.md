@@ -11,7 +11,7 @@ You need Node 22 or newer. Nothing else: no database, no external service.
 
 ```bash
 npm ci
-npm test         # 305 tests, about 10 seconds (334 with a Postgres, see below)
+npm test         # 334 tests, about 10 seconds (363 with a Postgres, see below)
 npm run demo     # the whole story in one terminal, about 10 seconds
 ```
 
@@ -156,8 +156,11 @@ reading.
     hold counts only, no code and no guest.
 14. **A manual resend is the same message again,** with the same `messageId`. It never makes a
     second confirmation, so the device drops it if it already has it.
-15. **Demo timings are short on purpose.** In production the ack timeout and the backoff cap would
-    be minutes, not seconds. They are env variables.
+15. **Demo timings are short on purpose.** The backoff cap is 30 seconds by default
+    (`BACKOFF_CAP_MS`), and the QA scenarios and the browser walk set it to 2 to 5 seconds so that
+    a retry story takes seconds. All of these are demo values. In production the ack timeout and
+    the backoff cap would be minutes, and a `stuck` delivery would raise an alert to a person
+    instead of only a log line and a count in `/metrics`. They are env variables.
 
 16. **"No database" is kept as the default, and Postgres is an extra behind a switch.** Nothing in
     the brief's flow needs it: `npm start`, `npm test`, the demo and `docker compose up` all run on
@@ -290,6 +293,11 @@ Checkpoint 5, the second extras round:
   was inside the URL of the "device is online" call. The same line had been in the request log
   since that route was added. Three AI reviews had read the route and passed it. The console made it visible. Both are fixed by
   the same redaction function.
+- The browser pass on the console made two false claims next to its three real findings: that
+  the backoff grows to 2 minutes, and that a resend of a delivered message answers `200`. Both
+  were measured against the running server before any code was changed: the next attempt was 0
+  to 2 seconds away, under the 5 second cap of that run, and the answer was `409`. An AI tester
+  can be wrong in the same confident voice as when it is right.
 - The Postgres store was written by a session that could not reach a database, so none of its SQL
   had ever run. The SQL was right. The one bug was in plain TypeScript: the update callback got a
   copy of the delivery that still shared the `history` array with the original. The store contract
@@ -307,8 +315,8 @@ before a commit, and the QA scenarios run against real processes with curl.
 |---|---|---|---|
 | Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
 | 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents (`v1.0`) |
-| 2 | 2026-12-20 21:10 to 22:01 | 51 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store (`v1.2`) |
-| **Total** | | **about 172** (2 h 52 min) | 5 + 116 + 51 |
+| 2 | 2026-12-20 21:10 to 22:24 | 74 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`) |
+| **Total** | | **about 195** (3 h 15 min) | 5 + 116 + 74 |
 
 Breaks and waiting are left out: session 1 is 118 minutes on the clock minus a 2-minute wait with no
 work (20:37 to 20:39), and the 8 minutes between the sessions are not counted. This table is updated
@@ -327,14 +335,15 @@ simulated device behaves.
 
 [docs/QA.md](docs/QA.md) has the detail. In short:
 
-- 334 automated tests, run in CI on every pull request with a Postgres service. Without a
-  database at hand it is 305: the 29 Postgres store tests skip themselves. CI fails if any test
+- 363 automated tests, run in CI on every pull request with a Postgres service. Without a
+  database at hand it is 334: the 29 Postgres store tests skip themselves. CI fails if any test
   is skipped.
 - 15 scenarios against real processes with curl: happy path, offline, lost ack, slow ack, duplicate
   ack, idempotent POST, concurrent POST, bad input, bad signature, restart with `kill -9`, chaos
   with 50 bookings, the ops view with manual resend, the lookup limit, a device that says online
   while a send is open, and two server processes on one Postgres database. 15 of 15 pass.
-- A recorded walk through the device page in a real browser.
+- Recorded walks in a real browser: the device page, and the ops console (two passes: the first
+  found three defects, the second ran after the fixes).
 - A chaos run with numbers (`npm run chaos`, one laptop), on both stores:
 
 | | File store, healthy (100) | Postgres, healthy (100) | File store, chaos (500) | Postgres, chaos (500) |
