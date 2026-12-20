@@ -1,3 +1,5 @@
+# docker compose up --build                            file store, no database started (the default)
+# STORE=pg docker compose --profile pg up --build      the same stack on Postgres
 services:
   server:
     build: .
@@ -9,6 +11,9 @@ services:
       GUEST_BASE_URL: http://guest-sim:4000
       # Turns on the /ops routes. A demo value: set a real secret anywhere else.
       OPS_TOKEN: dev-ops-token
+      STORE: ${STORE:-file}
+      # Only read with STORE=pg. PgStore retries the first connection while the database boots.
+      DATABASE_URL: postgres://postgres:postgres@db:5432/bookings
     volumes:
       # The file store lives here, so bookings and pending deliveries survive a restart.
       - server-data:/app/data
@@ -26,5 +31,25 @@ services:
       # The page's links are opened by the browser, which cannot resolve the name `server`.
       SERVER_PUBLIC_URL: http://localhost:3000
 
+  # Starts only with --profile pg. Host port 55432, so it does not clash with a local Postgres.
+  db:
+    image: postgres:17-alpine
+    profiles: ['pg']
+    ports:
+      - '55432:5432'
+    environment:
+      POSTGRES_DB: bookings
+      POSTGRES_USER: postgres
+      # A demo value: set a real secret anywhere else.
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d bookings']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
 volumes:
   server-data:
+  db-data:

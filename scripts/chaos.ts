@@ -1,11 +1,14 @@
 // `npm run chaos`: how fast is delivery really, under failure, and do the books still add up after?
-// One process runs the server (with a real FileStore), the dispatcher and the guest-sim on free
-// ports of 127.0.0.1. Every step is a real HTTP call. It ends with the reconciliation check.
+// One process runs the server (with a real FileStore, or a PgStore with CHAOS_STORE=pg), the
+// dispatcher and the guest-sim on free ports of 127.0.0.1. Every step is a real HTTP call. It ends
+// with the reconciliation check.
 
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { buildGuestSim } from '../guest-sim/app';
 import type { GuestSimConfig } from '../guest-sim/config';
 import type { DeviceMode, DeviceView } from '../guest-sim/devices';
@@ -13,9 +16,9 @@ import { loadConfig } from '../src/config';
 import { createDispatcher } from '../src/delivery/dispatcher';
 import { reconcile, type ReconcileResult, type ReconcileSnapshot } from '../src/reconcile';
 import { buildServer } from '../src/server';
-import { readNumber, type Env } from '../src/shared/env';
+import { readNumber, readString, type Env } from '../src/shared/env';
 import { nearestRank } from '../src/shared/percentiles';
-import { FileStore } from '../src/store';
+import { FileStore, PgStore } from '../src/store';
 import type { Config } from '../src/types';
 import { formatResult, readStoreFile } from './reconcile';
 
@@ -48,15 +51,23 @@ export interface ChaosOptions {
    * given here is kept, so the caller can read the file afterwards.
    */
   dataDir?: string;
+  /** 'file' (default) or 'pg'. With 'pg' the run uses a fresh schema in `databaseUrl`, dropped at the end. */
+  store?: 'file' | 'pg';
+  /** Only used with store 'pg'. Default: the DATABASE_URL default of the server. */
+  databaseUrl?: string;
 }
 
 export function chaosOptionsFromEnv(env: Env = process.env): ChaosOptions {
+  const store = readString(env, 'CHAOS_STORE', 'file');
+  if (store !== 'file' && store !== 'pg') throw new Error(`CHAOS_STORE must be "file" or "pg", got "${store}"`);
   return {
     bookings: readNumber(env, 'CHAOS_BOOKINGS', 500, { integer: true, min: 1 }),
     guests: readNumber(env, 'CHAOS_GUESTS', 20, { integer: true, min: 1 }),
     seconds: readNumber(env, 'CHAOS_SECONDS', 20, { min: 1 }),
     seed: readNumber(env, 'CHAOS_SEED', 1, { integer: true }),
     baseline: readNumber(env, 'CHAOS_BASELINE', 100, { integer: true }),
+    store,
+    ...(store === 'pg' ? { databaseUrl: readString(env, 'DATABASE_URL', loadConfig({}).databaseUrl) } : {}),
   };
 }
 
@@ -146,25 +157,36 @@ export async function runChaos(
   let dir: string | null = options.dataDir ?? null;
   // Scheduled bookings and mode changes check this, so nothing new starts once the run is stopping.
   let stopping = false;
+  const storeKind = options.store ?? 'file';
 
-  const baseConfig: Config = { ...loadConfig({}), ...CHAOS_TIMINGS, store: 'file' };
+  const baseConfig: Config = { ...loadConfig({}), ...CHAOS_TIMINGS, store: storeKind };
+  const databaseUrl = options.databaseUrl ?? baseConfig.databaseUrl;
+  let pgSchema: string | null = null;
   const simConfig: GuestSimConfig = {
     port: 0,
     serverBaseUrl: 'http://127.0.0.1:1',
     webhookSecret: baseConfig.webhookSecret,
   };
   const sim = buildGuestSim({ config: simConfig, logger: false });
-  let store: FileStore | null = null;
+  let store: FileStore | PgStore | null = null;
   let server: ReturnType<typeof buildServer> | null = null;
   let dispatcher: ReturnType<typeof createDispatcher> | null = null;
   let dispatcherStopped = false;
 
   try {
-    dir ??= await mkdtemp(path.join(os.tmpdir(), 'bcd-chaos-'));
-    const dataFile = path.join(dir, 'store.json');
+    let dataFile = baseConfig.dataFile;
+    if (storeKind === 'file') {
+      dir ??= await mkdtemp(path.join(os.tmpdir(), 'bcd-chaos-'));
+      dataFile = path.join(dir, 'store.json');
+    }
     const simUrl = await sim.listen({ port: 0, host: '127.0.0.1' });
     const config: Config = { ...baseConfig, guestBaseUrl: simUrl, dataFile };
-    store = await FileStore.open({ file: dataFile });
+    if (storeKind === 'pg') {
+      pgSchema = `chaos_${randomUUID().replaceAll('-', '')}`;
+      store = await PgStore.open({ connectionString: databaseUrl, schema: pgSchema });
+    } else {
+      store = await FileStore.open({ file: dataFile });
+    }
     server = buildServer({ config, store, logger: false });
     const serverUrl = await server.listen({ port: 0, host: '127.0.0.1' });
     simConfig.serverBaseUrl = serverUrl;
@@ -175,8 +197,12 @@ export async function runChaos(
     const { bookings, guests, seconds, seed, baseline } = options;
     print(`server    ${serverUrl}`);
     print(`guest-sim ${simUrl}`);
-    const where = ownDir ? 'a fresh temp folder, removed at the end' : dataFile;
-    print(`store     FileStore in ${where}, every write is a real file write`);
+    if (storeKind === 'pg') {
+      print('store     PgStore in a fresh Postgres schema, dropped at the end, every write is a real SQL write');
+    } else {
+      const where = ownDir ? 'a fresh temp folder, removed at the end' : dataFile;
+      print(`store     FileStore in ${where}, every write is a real file write`);
+    }
     print(`settings  baseline ${baseline}, bookings ${bookings}, guests ${guests}, seconds ${seconds}, seed ${seed}`);
 
     const baseGuests = guestNames('base', guests);
@@ -255,7 +281,7 @@ export async function runChaos(
     // Nothing may change under the check below, so no more sends from here on.
     await dispatcher.stop();
     dispatcherStopped = true;
-    const snapshot = await readStoreFile(dataFile);
+    const snapshot = store instanceof PgStore ? await store.snapshot() : await readStoreFile(dataFile);
     const devices = await http.devices();
 
     // 4. Report.
@@ -272,9 +298,9 @@ export async function runChaos(
     print(`   The mode schedule and the slow-ack values come from seed ${seed}. The flaky drops of the devices`);
     print('   and the backoff jitter of the server stay random, so two runs with one seed still differ a little.');
 
-    // 5. Reconcile the file on disk against what the devices show.
+    // 5. Reconcile the stored data against what the devices show.
     print('');
-    print('5. Reconcile the store file with the device views');
+    print(`5. Reconcile the ${storeKind === 'pg' ? 'database' : 'store file'} with the device views`);
     report.reconcile = reconcile(snapshot, devices);
     for (const line of formatResult(report.reconcile)) print(`   ${line}`);
     print(
@@ -303,6 +329,7 @@ export async function runChaos(
       await sim.close();
       if (server) await server.close();
       if (store) await store.close();
+      if (pgSchema) await dropSchema(databaseUrl, pgSchema);
       if (dir && ownDir) await rm(dir, { recursive: true, force: true });
     } catch (err) {
       if (report.ok) report.reason = `stopping failed: ${String(err)}`;
@@ -313,6 +340,16 @@ export async function runChaos(
   print('');
   print(report.ok ? 'CHAOS OK' : `CHAOS FAILED: ${report.reason}`);
   return report;
+}
+
+async function dropSchema(connectionString: string, schema: string): Promise<void> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    await client.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+  } finally {
+    await client.end();
+  }
 }
 
 interface BookingRef {

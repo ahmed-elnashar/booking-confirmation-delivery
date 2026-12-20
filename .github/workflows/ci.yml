@@ -9,6 +9,21 @@ jobs:
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      # For the PgStore contract tests. Without TEST_DATABASE_URL they are skipped.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: bookings
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bookings"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,3 +34,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/bookings
