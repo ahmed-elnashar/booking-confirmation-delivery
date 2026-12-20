@@ -1,0 +1,28 @@
+services:
+  server:
+    build: .
+    command: ['npm', 'start']
+    ports:
+      - '3000:3000'
+    environment:
+      PORT: '3000'
+      GUEST_BASE_URL: http://guest-sim:4000
+    volumes:
+      # The file store lives here, so bookings and pending deliveries survive a restart.
+      - server-data:/app/data
+    depends_on:
+      - guest-sim
+
+  guest-sim:
+    build: .
+    command: ['npm', 'run', 'start:guest']
+    ports:
+      - '4000:4000'
+    environment:
+      GUEST_PORT: '4000'
+      SERVER_BASE_URL: http://server:3000
+      # The page's links are opened by the browser, which cannot resolve the name `server`.
+      SERVER_PUBLIC_URL: http://localhost:3000
+
+volumes:
+  server-data:
