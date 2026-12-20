@@ -19,7 +19,7 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 Each scenario starts a fresh server and a fresh device simulator as two real processes, talks to
 them only with `curl`, and checks what it sees. The verdict is written by the checks, not by hand.
-Last run: commit `957f5ca`, 2026-12-20 21:26:14 EET. Result: 13 of 13 PASS.
+Last run: commit `24c08a1`, 2026-12-20 21:31:30 EET. Result: 13 of 13 PASS.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -78,7 +78,7 @@ The device receives the confirmation but its ack never arrives. The server sends
 | server did not mark it delivered without an ack | `yes` | `yes` | PASS |
 | delivery status after the device acks a repeat | `DELIVERED` | `DELIVERED` | PASS |
 | device displayed at the end | `1` | `1` | PASS |
-| retries stopped after the ack | `4` | `4` | PASS |
+| retries stopped after the ack | `5` | `5` | PASS |
 | confirmation code never appears in the server log | `0` | `0` | PASS |
 
 ### S04 Slow ack, late ack
@@ -101,7 +101,7 @@ The same valid ack sent again changes nothing: 204 both times, deliveredAt stays
 |---|---|---|---|
 | all three acks answered 204 | `3` | `3` | PASS |
 | delivery status | `DELIVERED` | `DELIVERED` | PASS |
-| deliveredAt did not change on the repeats | `2026-12-20T19:26:41.917Z` | `2026-12-20T19:26:41.917Z` | PASS |
+| deliveredAt did not change on the repeats | `2026-12-20T19:32:00.383Z` | `2026-12-20T19:32:00.383Z` | PASS |
 
 ### S06 Idempotent POST
 
@@ -179,7 +179,7 @@ The server is killed (kill -9) while a confirmation is still undelivered. A new 
 
 ### S12 Ops: stuck view and manual resend
 
-A delivery is stuck behind a 10-minute backoff. The ops list shows it without the code. A manual resend sends the same message again at once, and it is delivered. Repeated resends never make the guest see it twice. The routes refuse a missing or wrong token.
+A delivery is stuck behind a 10-minute backoff. The ops list shows it without the code. A manual resend sends the same message again at once, and it is delivered. Repeated resends never make the guest see it twice. The routes refuse a missing or wrong token. The server is started with OPS_TOKEN set, a backoff of 10 minutes (BACKOFF_BASE_MS and BACKOFF_CAP_MS 600000) so that nothing is retried by itself during the run, and ALERT_AFTER_ATTEMPTS=1 so that one failed send flags the delivery as stuck.
 
 | Check | Expected | Got | Result |
 |---|---|---|---|
@@ -193,7 +193,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 | still PENDING 3 s after the device became reachable (no retry by itself) | `PENDING` | `PENDING` | PASS |
 | DELIVERED after the manual resend | `DELIVERED` | `DELIVERED` | PASS |
 | exactly one more attempt was made | `1` | `1` | PASS |
-| same messageId before and after | `41e9fe48-9f78-4e0a-a64b-b9dd13b16cb7` | `41e9fe48-9f78-4e0a-a64b-b9dd13b16cb7` | PASS |
+| same messageId before and after | `4ab45b1f-a729-4b11-bc3d-11c963cb80eb` | `4ab45b1f-a729-4b11-bc3d-11c963cb80eb` | PASS |
 | resend of a delivered message | `409` | `409` | PASS |
 | ana's device displayed | `1` | `1` | PASS |
 | ben's device received at least 3 more copies after 3 resends | `yes` | `yes` | PASS |
@@ -206,7 +206,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 
 ### S13 Limit on failed lookups
 
-After 5 lookups of unknown codes from one address, every lookup from it gets 429 with Retry-After, also for a code that exists. When the window ends the address is free again. Successful lookups and badly formed codes never count.
+After 5 lookups of unknown codes from one address, every lookup from it gets 429 with Retry-After, also for a code that exists. When the window ends the address is free again. Successful lookups and badly formed codes never count. To keep the run short the server is started with LOOKUP_MISS_LIMIT=5 and LOOKUP_MISS_WINDOW_MS=5000. The defaults are 10 misses per 60 seconds.
 
 | Check | Expected | Got | Result |
 |---|---|---|---|
