@@ -25,7 +25,8 @@ export interface ServerDeps {
 /**
  * The request URL as it may appear in logs. `GET /a2b34` carries a confirmation code in its path,
  * and codes must never reach a log line, so any single segment that looks like a code is hidden.
- * No real route has such a path (a test checks it), so nothing useful is lost.
+ * No real route has such a path (a test checks it), so nothing useful is lost. The guest contact
+ * in the path of the "device is online" call is hidden the same way.
  */
 export function redactUrl(url: string): string {
   // A client may send the absolute form (`GET http://host/a2b34`). The router accepts it, so drop
@@ -42,6 +43,9 @@ export function redactUrl(url: string): string {
     // Not valid encoding, so it cannot reach the code route.
   }
   if (!segment.includes('/') && CODE_PATTERN.test(segment.toLowerCase())) return '/[code]';
+  // `POST /devices/<guest contact>/online` carries an email or a phone number in its path. A log line
+  // and the console's live log must not hold a guest contact either.
+  if (/^\/devices\/[^/]+\/online\/?$/i.test(pathname)) return '/devices/[guest]/online';
   return url;
 }
 
