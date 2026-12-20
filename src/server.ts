@@ -3,6 +3,7 @@ import { ackRoutes } from './acks/routes';
 import { bookingRoutes } from './bookings/routes';
 import { CODE_PATTERN, generateCode as defaultGenerateCode } from './codes';
 import { deviceRoutes } from './devices/routes';
+import { opsRoutes } from './ops/routes';
 import type { Config, Store } from './types';
 
 export interface ServerDeps {
@@ -84,6 +85,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   app.register(ackRoutes, { store: deps.store, ackSecret: deps.config.ackSecret, now });
   app.register(deviceRoutes, { store: deps.store, webhookSecret: deps.config.webhookSecret, now });
+  app.register(opsRoutes, { store: deps.store, now });
 
   return app;
 }
