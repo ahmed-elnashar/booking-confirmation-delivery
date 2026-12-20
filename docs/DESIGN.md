@@ -1,6 +1,6 @@
 # Design
 
-The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 14 came with
+The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 15 came with
 the extras rounds after `v1.0`.
 
 ## The two processes
@@ -118,6 +118,15 @@ booking per code" and "one per reservation", booking and delivery in one transac
 one `UPDATE ... FOR UPDATE SKIP LOCKED`, and the compare-and-set under a row lock. No other file
 changed to add it, and the same contract tests run against all three stores. With it, two server
 processes share one database and a message is still sent once (QA scenario S15).
+
+**15. The console adds no second source of truth.**
+The page reads what already exists: counts from `/metrics`, deliveries from the ops routes. The
+live log is the server's own log, teed into a ring buffer of 200 events. An event is built from a
+log record by copying a fixed list of fields by name, and its URL goes through the same redaction
+as the request log. So the stream cannot carry more than the log does, and a field that some later
+log line adds (a code, a contact) is dropped, not shown. The page reads the stream with `fetch`
+and not with `EventSource`, because `EventSource` cannot send a header and a token in the URL
+would be logged.
 
 ## What this does not handle
 

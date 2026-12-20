@@ -74,6 +74,20 @@ curl -X POST -H 'x-ops-token: dev-ops-token' \
   http://localhost:3000/ops/deliveries/<messageId>/resend
 ```
 
+And a live console for that person, one page with no build step:
+
+```bash
+OPS_TOKEN=dev-ops-token npm start
+open http://localhost:3000/console      # type the token once, it is kept in memory only
+```
+
+![The ops console](docs/console.png)
+
+It shows the flow as a diagram with live counts, every delivery with its timeline (attempts,
+backoff, lease, ack, received against displayed), and a live log. It can create a booking, resend,
+and switch a simulated device off and on. No confirmation code and no full guest contact reaches
+the page.
+
 Two more commands, for numbers and for the books:
 
 ```bash
@@ -150,6 +164,12 @@ reading.
     the file store with no database installed. `STORE=pg` swaps the store behind the same interface.
     I built it to show the production answer running, not to replace the answer the brief asked for.
 
+17. **The console only shows what the ops routes give, and the device switch is a demo control.**
+    The page itself is open and holds no data. Every call it makes needs the ops token. The token is
+    kept in a variable, not in browser storage or the URL, so it is gone on reload. "Device offline"
+    and "Device online" exist only because the device is simulated: the server passes them on to
+    the simulator. A real phone has no such switch.
+
 ## NOT BUILT
 
 | Not built | Why, and what I would do |
@@ -157,10 +177,12 @@ reading.
 | Postgres as a finished production store | A Postgres store is built behind a switch (`STORE=pg`): unique indexes on the code and on the reservation, booking and delivery in one transaction, `FOR UPDATE SKIP LOCKED` for the claim, and two server processes can share it (QA scenario S15). What it still lacks: a migration tool (the tables are made with `CREATE TABLE IF NOT EXISTS` at start), backups, and a pool that is really used: inside one process the store still runs one call at a time, to keep the same ordering promise as the file store. The file store itself stays single-process: two processes on one file would overwrite each other. |
 | A stronger guard on `GET /:code` | There are about 60 million codes. A limit on failed lookups is built (10 unknown codes per IP per minute, then `429`), but it is per IP only. So guests who share one building Wi-Fi can be locked out for 60 seconds by one scanner on that network, and a scanner with many addresses is not stopped. In production I would also limit per code prefix or per device, make the code longer, and keep the counters in a shared store. Behind a reverse proxy the server must be told to trust the proxy's forwarded address, or every guest shares one counter. |
 | Accounts for the ops routes | `/ops/*` is guarded by one shared token (`OPS_TOKEN`). No users, no roles, no audit trail beyond one log line per manual resend. |
+| A console for more than one server process | The live log is a ring of the last 200 log events in the memory of one process. With two server processes (possible on Postgres) each console shows the log of the process it is connected to. The counts and the deliveries come from the store, so they are right. Next: events in the database or on a bus. Also, the page's JavaScript has no unit tests: it is covered by the browser walk only. |
 | Auth on `POST /bookings` | The brief does not ask for it. A real booking system would call this with a service key. |
 | A real channel (email, SMS, push) | The brief says to simulate it. The sender is one small file (`src/delivery/channel.ts`), a real provider would replace it. |
 | A second channel when a guest stays unreachable | The server retries forever on one channel. After the `stuck` flag I would fall back to SMS or email, or page a person. |
 | More than one device per guest | One contact is one device here. With several, the ack of any one would count. |
+| An opaque device id | A device is addressed by the guest's contact, so an email or a phone number sits in the path of two calls: the server's send to the device and the device's "I am online" call. The logs hide it now, but a path is also seen by proxies and access logs I do not control. Production would give each device an opaque id at registration and use only that in URLs. |
 | A masked code for support staff | The timeline shows no code at all. Support may need the last two characters to help a guest. |
 | A store query for expired leases | Each tick reads every delivery to find ack timeouts, and `/metrics` does the same, with both stores: the store interface has no "expired leases" query yet. With the file store each write also saves the whole file. Fine for a demo, O(n) at scale. With Postgres the fix is one indexed query. |
 | Code expiry, cancelling a booking | Not in the brief. Both are a new state on the delivery and one check in the dispatcher. |
@@ -242,6 +264,9 @@ Checkpoint 5, the second extras round:
   stretch on its own branch, with a rule: not fully green by 22:30 means not merged.
 - Changed: TIME SPENT became a session table that every pull request updates, after a tag was about
   to carry a stale number.
+- Asked: CI must run the Postgres tests, not skip them. The job now fails when any test is skipped.
+- Chosen, late: a live ops console, with a hard stop and a fallback (diagram and timeline with
+  polling only) if the live log was not green in time. It was.
 
 **Where the AI was wrong and nobody had asked**
 
@@ -261,6 +286,10 @@ Checkpoint 5, the second extras round:
   nothing was posted. The findings were still in its cache. Two of them were real bugs.
 - A QA script written by the AI had a quoting mistake that made the chaos scenario pass by luck in
   one run and fail in the next. The server was right both times.
+- The live log of the console showed a guest's email address the first time it ran for real: it
+  was inside the URL of the "device is online" call. The same line had been in the request log
+  since that route was added. Three AI reviews had read the route and passed it. The console made it visible. Both are fixed by
+  the same redaction function.
 - The Postgres store was written by a session that could not reach a database, so none of its SQL
   had ever run. The SQL was right. The one bug was in plain TypeScript: the update callback got a
   copy of the delivery that still shared the `history` array with the original. The store contract
