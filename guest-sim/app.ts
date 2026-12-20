@@ -1,9 +1,11 @@
+import { readFile } from 'node:fs/promises';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { signBody, verifyBody } from '../src/shared/signing';
 import type { GuestSimConfig } from './config';
 import { DeviceRegistry, type DeviceMode } from './devices';
 
+const pageUrl = new URL('./public/index.html', import.meta.url);
 const modes = ['online', 'offline', 'flaky', 'lose-ack', 'slow-ack'] as const;
 const messageSchema = z.object({
   messageId: z.string().min(1),
@@ -109,6 +111,41 @@ export function buildGuestSim(deps: {
       });
     }
     return reply.code(200).send(view);
+  });
+
+  // Demo page routes. The page is served from this origin, so it talks to the server through here
+  // and needs no cross-origin requests.
+  app.get('/', async (_request, reply) => {
+    const html = await readFile(pageUrl, 'utf8');
+    return reply.code(200).header('content-type', 'text/html; charset=utf-8').send(html);
+  });
+  // The page uses this for links that the browser opens, so it gets the public address.
+  app.get('/ui-config', async () => ({ serverBaseUrl: deps.config.serverPublicUrl ?? deps.config.serverBaseUrl }));
+  app.post('/demo/bookings', async (request, reply) => {
+    let body: unknown;
+    try {
+      body = typeof request.body === 'string' ? (JSON.parse(request.body) as unknown) : request.body;
+    } catch {
+      return reply.code(400).send({ error: 'invalid_request' });
+    }
+    try {
+      const response = await fetchImpl(`${deps.config.serverBaseUrl}/bookings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(text) as unknown;
+      } catch {
+        // The server answered with something that is not JSON: pass the status on with an empty body.
+      }
+      return reply.code(response.status).send(payload);
+    } catch (err) {
+      app.log.warn({ err }, 'demo booking failed');
+      return reply.code(502).send({ error: 'server_unreachable' });
+    }
   });
 
   async function sendAck(guest: string, messageId: string, ackToken: string): Promise<void> {
