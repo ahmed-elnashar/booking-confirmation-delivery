@@ -16,6 +16,8 @@ device confirms it, and the guest still sees the confirmation only once.
 
 No ack before the lease ends? The delivery goes back to `PENDING`, waits a random backoff (a pause
 that grows with each try), and is sent again with the same `messageId`. The device drops a repeat.
+The states of one delivery and the lost-ack story, as two diagrams:
+[docs/diagrams.md](docs/diagrams.md).
 
 ## Demo video
 
@@ -39,28 +41,6 @@ One laptop, code commit `e18e58a`. The times are from booking to delivered: p50 
 is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
 off. The healthy row shows the server's own speed. Detail and how to run it again:
 [docs/QA.md](docs/QA.md).
-
-## The states of one delivery
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING : booking saved with its delivery
-    PENDING --> IN_FLIGHT : dispatcher claims it, attempts plus 1, lease set
-    IN_FLIGHT --> DELIVERED : ack accepted
-    IN_FLIGHT --> PENDING : lease ends with no ack, or the send fails, wait for the backoff
-    PENDING --> DELIVERED : late ack accepted
-    DELIVERED --> [*]
-
-    note right of PENDING
-        stuck is a flag, not a state.
-        It turns true when a try fails or times out
-        and attempts has reached ALERT_AFTER_ATTEMPTS.
-        Retries go on.
-        Only an accepted ack clears it.
-    end note
-```
-
-The lost-ack story as a sequence diagram: [docs/diagrams.md](docs/diagrams.md).
 
 ## HOW TO RUN
 
@@ -285,8 +265,8 @@ the sandbox before a commit, and the QA scenarios run against real processes wit
 
 ## TIME SPENT
 
-The total is over the 4 hours: 271 minutes (4 h 31 min). Every minute is counted, in two parts.
-The build to `v1.2` took 3 h 32 min. After it I spent 59 more minutes on a demo video, a last
+The total is over the 4 hours: 291 minutes (4 h 51 min). Every minute is counted, in two parts.
+The build to `v1.2` took 3 h 32 min. After it I spent 79 more minutes on a demo video, a last
 review, its fixes, and this README.
 
 **Build to `v1.2`: 212 minutes**
@@ -299,17 +279,18 @@ review, its fixes, and this README.
 | 2 | 2026-12-20 21:10 to 22:38 | 88 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console, merge and tag `v1.2` |
 | **Sum** | | **212** (3 h 32 min) | 5 + 116 + 3 + 88 |
 
-**After `v1.2`: 59 minutes**
+**After `v1.2`: 79 minutes**
 
 | What | Start to end (Cairo) | Minutes |
 |---|---|---|
 | A demo video of `v1.2`: a new recording of the ops console, cut and captioned | 2026-12-20 22:41 to 22:57 | 16 |
 | A read-only review of `v1.2` as a reviewer would do it, and reading its findings | 2026-12-20 22:57 to 23:08 | 11 |
 | The fixes from that review: the server refuses known secrets, `pg` optional, the documents corrected, two diagrams drafted, all checks and scenarios again | 2026-12-20 23:08 to 23:31 | 23 |
-| This README in a shorter order, the diagrams in it, a check of how it shows on github.com (in progress) | 2026-12-20 23:31 to 23:40 | 9 |
-| **Sum** | | **59** |
+| This README in a shorter order, the diagrams, a check of how it shows on github.com in light and dark | 2026-12-20 23:31 to 23:50 | 19 |
+| The last pull request: review, merge, tag `v1.3`, check on a fresh clone. **An estimate**, written before it happened | from 23:50 | 10 |
+| **Sum** | | **79** |
 
-**Total: 271 minutes (4 h 31 min)** = 212 + 59.
+**Total: 291 minutes (4 h 51 min)** = 212 + 79. The last 10 of them are an estimate.
 
 What is not in it: the breaks between the blocks (21:05 to 21:10 and 22:38 to 22:41), and one
 2-minute wait with no work in session 1 (20:37 to 20:39), so session 1 is 118 minutes on the clock

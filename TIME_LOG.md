@@ -16,8 +16,10 @@ blocks are not.
 | After `v1.2` | Demo video | 2026-12-20 22:41 | 22:57 | 16 |
 | After `v1.2` | Final review and reading its findings | 2026-12-20 22:57 | 23:08 | 11 |
 | After `v1.2` | Fixes from the review | 2026-12-20 23:08 | 23:31 | 23 |
-| After `v1.2` | Sum | | | 50 |
-| Total | | | | 262 |
+| After `v1.2` | README polish and render check | 2026-12-20 23:31 | 23:50 | 19 |
+| After `v1.2` | Last pull request, merge, tag `v1.3`, fresh clone (an estimate, written before it happened) | 2026-12-20 23:50 | | 10 |
+| After `v1.2` | Sum | | | 79 |
+| Total | | | | 291 |
 
 ## Phases inside the sessions
 
@@ -50,6 +52,9 @@ blocks are not.
 | After | Demo video of `v1.2`: new recording (headless), cut, captions, contact sheet | 2026-12-20 22:41 | 22:57 | 16 |
 | After | Read-only review of `v1.2`: own pass on correctness and security, four AI reviewers, a debate review, the test suite six times; then Ahmed reads the findings and decides | 2026-12-20 22:57 | 23:08 | 11 |
 | After | Fixes: one session for the code (secrets fail closed, Docker, `pg` optional, CI), the orchestrator for the documents and the defense notes, two sessions for new diagram files; then gates, chaos on both stores, 15 scenarios, Docker check | 2026-12-20 23:08 | 23:31 | 23 |
+
+| After | README polish: three sentences, the system diagram with six steps, the video, a results table, then the five headings in a short form; the long lists moved to `docs/`; pushed to the branch and looked at on github.com in light and dark (SVG, GIF, both Mermaid diagrams); Ahmed reads the screenshots and decides; the state diagram moved to `docs/diagrams.md` | 2026-12-20 23:31 | 23:50 | 19 |
+| After | Pull request 7, one debate review round, merge, tag `v1.3`, check on a fresh clone, cleanup. An estimate, written before it happened, so that the tag carries a number | 2026-12-20 23:50 | | 10 |
 
 Before session 1: reading the brief, about 5 minutes (Ahmed's estimate, not from `date`). The design
 plan was drafted by an AI session while Ahmed was away and is not counted.
