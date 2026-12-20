@@ -6,12 +6,14 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 293 tests, all green, about 10 seconds. They also run in CI on every pull request.
+`npm test`: 334 tests, all green, about 10 seconds, when a Postgres is at hand
+(`TEST_DATABASE_URL`). Without one it is 305: the 29 tests of the Postgres store are skipped, the
+rest is the same. CI runs all of them on every pull request, with a Postgres service.
 
 | Level | Files | Tests | What it covers |
 |---|---|---|---|
-| `test/unit` | 10 | 155 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
-| `test/integration` | 9 | 104 | The HTTP API of the server in one process, without sockets. |
+| `test/unit` | 12 | 194 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
+| `test/integration` | 9 | 106 | The HTTP API of the server in one process, without sockets. |
 | `test/guest-sim` | 2 | 22 | The simulated device and its page. |
 | `test/e2e` | 3 | 12 | Server and simulator on real sockets, short real timings, no fake timers. |
 
@@ -19,7 +21,7 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 Each scenario starts a fresh server and a fresh device simulator as two real processes, talks to
 them only with `curl`, and checks what it sees. The verdict is written by the checks, not by hand.
-Last run: commit `24c08a1`, 2026-12-20 21:31:30 EET. Result: 13 of 13 PASS.
+Last run: commit `a50e517`, 2026-12-20 21:57:22 EET. Result: 15 of 15 PASS.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -36,6 +38,8 @@ Last run: commit `24c08a1`, 2026-12-20 21:31:30 EET. Result: 13 of 13 PASS.
 | S11 Chaos, 50 bookings | 8 | PASS |
 | S12 Ops: stuck view and manual resend | 20 | PASS |
 | S13 Limit on failed lookups | 12 | PASS |
+| S14 Device says online while a send is open | 9 | PASS |
+| S15 Postgres store: two server processes, one database | 14 | PASS |
 
 ### S01 Happy path
 
@@ -78,7 +82,7 @@ The device receives the confirmation but its ack never arrives. The server sends
 | server did not mark it delivered without an ack | `yes` | `yes` | PASS |
 | delivery status after the device acks a repeat | `DELIVERED` | `DELIVERED` | PASS |
 | device displayed at the end | `1` | `1` | PASS |
-| retries stopped after the ack | `5` | `5` | PASS |
+| retries stopped after the ack | `4` | `4` | PASS |
 | confirmation code never appears in the server log | `0` | `0` | PASS |
 
 ### S04 Slow ack, late ack
@@ -101,7 +105,7 @@ The same valid ack sent again changes nothing: 204 both times, deliveredAt stays
 |---|---|---|---|
 | all three acks answered 204 | `3` | `3` | PASS |
 | delivery status | `DELIVERED` | `DELIVERED` | PASS |
-| deliveredAt did not change on the repeats | `2026-12-20T19:32:00.383Z` | `2026-12-20T19:32:00.383Z` | PASS |
+| deliveredAt did not change on the repeats | `2026-12-20T19:57:48.764Z` | `2026-12-20T19:57:48.764Z` | PASS |
 
 ### S06 Idempotent POST
 
@@ -193,7 +197,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 | still PENDING 3 s after the device became reachable (no retry by itself) | `PENDING` | `PENDING` | PASS |
 | DELIVERED after the manual resend | `DELIVERED` | `DELIVERED` | PASS |
 | exactly one more attempt was made | `1` | `1` | PASS |
-| same messageId before and after | `4ab45b1f-a729-4b11-bc3d-11c963cb80eb` | `4ab45b1f-a729-4b11-bc3d-11c963cb80eb` | PASS |
+| same messageId before and after | `1467e234-52fb-4dd8-9328-e698f7d03b50` | `1467e234-52fb-4dd8-9328-e698f7d03b50` | PASS |
 | resend of a delivered message | `409` | `409` | PASS |
 | ana's device displayed | `1` | `1` | PASS |
 | ben's device received at least 3 more copies after 3 resends | `yes` | `yes` | PASS |
@@ -223,6 +227,43 @@ After 5 lookups of unknown codes from one address, every lookup from it gets 429
 | the right code after the window | `200` | `200` | PASS |
 | confirmation code never appears in the server log | `0` | `0` | PASS |
 
+### S14 Device says online while a send is open
+
+A send is open (the device took the message but its ack was lost) when the device drops off the network, comes back and tells the server it is online. When the wait for the ack ends, the retry goes out at once and not after the backoff. A device that does not call gets the normal backoff. The server is started with a backoff of 10 minutes (BACKOFF_BASE_MS and BACKOFF_CAP_MS 600000) and ACK_TIMEOUT_MS=3000, so a delivery that is delivered within seconds can only have skipped the backoff.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| R950 had a send open when the device called | `IN_FLIGHT/1` | `IN_FLIGHT/1` | PASS |
+| the online call does not cut the open send short | `IN_FLIGHT` | `IN_FLIGHT` | PASS |
+| R950 delivered within seconds, with a 10-minute backoff set | `DELIVERED` | `DELIVERED` | PASS |
+| R950 needed exactly one retry | `2` | `2` | PASS |
+| ana's device displayed | `1` | `1` | PASS |
+| ana's device received | `2` | `2` | PASS |
+| R951 (no online call) waits out the backoff | `PENDING/1` | `PENDING/1` | PASS |
+| ben's device displayed | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+
+### S15 Postgres store: two server processes, one database
+
+With STORE=pg two server processes share one database, which the file store cannot do. Every message is sent exactly once although two dispatchers look for work, a booking made on one server is found on the other, the same reservation posted to both at once is one booking, and when one process is killed in the middle of a delivery the other one finishes it. Needs a Postgres 17 on 127.0.0.1:55432 (container bcd-pg-test). The scenario makes a fresh database for the run.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| 40 bookings delivered | `40` | `40` | PASS |
+| 40 sends for 40 deliveries: no delivery was claimed by both dispatchers | `40` | `40` | PASS |
+| devices received 40 messages | `40` | `40` | PASS |
+| devices displayed 40 confirmations | `40` | `40` | PASS |
+| a booking made on A is found on B by its code | `200` | `200` | PASS |
+| the same reservation posted to A and B at once: one is created (202), the other gets the existing one (200) | `200/202` | `200/202` | PASS |
+| it is one booking: 41 deliveries in the database | `41` | `41` | PASS |
+| and one message: devices received 41 | `41` | `41` | PASS |
+| server B is gone | `000` | `000` | PASS |
+| R300 delivered by server A after B was killed | `DELIVERED` | `DELIVERED` | PASS |
+| dan's device displayed | `1` | `1` | PASS |
+| nothing left pending or in flight | `0/0` | `0/0` | PASS |
+| confirmation code never appears in the log of server B | `0` | `0` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+
 ## 3. Chaos run with numbers
 
 `npm run chaos` starts the server (with the real file store), the dispatcher and the device
@@ -238,33 +279,33 @@ store     FileStore in a fresh temp folder, removed at the end, every write is a
 settings  baseline 100, bookings 500, guests 20, seconds 20, seed 1
 
 1. Baseline: 100 bookings, every device online.
-   all 100 DELIVERED after 2444 ms
+   all 100 DELIVERED after 2675 ms
 
 2. Chaos: 500 bookings over 20 s, 20 guests, a new mode every 500 ms.
-   73 of 500 bookings not DELIVERED yet when chaos ended
+   92 of 500 bookings not DELIVERED yet when chaos ended
    mode changes: online 165, offline 175, flaky 149, lose-ack 180, slow-ack 131
    schedule fingerprint ffcf9a39 (the same seed gives the same one)
 
 3. Recovery: every device online, waiting up to 120 s.
-   all 600 DELIVERED 2220 ms after recovery started
+   all 600 DELIVERED 1950 ms after recovery started
 
 4. Report
                               baseline     chaos
    bookings                        100       500
    delivered                       100       500
    delivery rate %               100.0     100.0
-   time to delivered p50 ms        500      1730
-   time to delivered p95 ms        652      6308
-   time to delivered max ms        743     11922
+   time to delivered p50 ms        528      1834
+   time to delivered p95 ms        693      7090
+   time to delivered max ms        716     19959
    attempts p50                      1         2
-   attempts p95                      1         5
-   attempts max                      1         9
-   device messages received        100       703
+   attempts p95                      1         4
+   attempts max                      1        11
+   device messages received        100       700
    device messages displayed       100       500
-   reached the stuck alert           0         0
-   phase wall clock ms            2444     20165
-   undelivered when chaos ended: 73
-   recovery wall clock: 2220 ms
+   reached the stuck alert           0         1
+   phase wall clock ms            2675     20020
+   undelivered when chaos ended: 92
+   recovery wall clock: 1950 ms
    Percentiles use the nearest-rank method: the value at rank ceil(p / 100 * n) of the sorted list.
    The chaos percentiles mostly measure how long this script kept devices unreachable, not the
    speed of the server. The baseline is the number for a healthy network.
@@ -291,6 +332,27 @@ How to read it:
   about half a second. This is the O(n) write listed under NOT BUILT, now with a number on it.
 - **Two runs with one seed differ a little:** the mode schedule is seeded, the random drops of a
   `flaky` device and the jitter of the backoff are not.
+
+### The same run on the Postgres store
+
+`CHAOS_STORE=pg npm run chaos`: the same script and the same seed, with `PgStore` in a fresh
+Postgres schema (Postgres 17 in Docker on the same laptop). It ended with `CHAOS OK` and
+`RECONCILE OK: 0 problems`.
+
+| | File store, healthy | Postgres, healthy | File store, chaos | Postgres, chaos |
+|---|---|---|---|---|
+| Delivered, % | 100.0 | 100.0 | 100.0 | 100.0 |
+| Time to delivered p50, ms | 528 | 252 | 1834 | 1045 |
+| Time to delivered p95, ms | 693 | 311 | 7090 | 4848 |
+| Attempts p95 | 1 | 1 | 4 | 6 |
+| Messages received by devices | 100 | 100 | 700 | 753 |
+| Confirmations shown | 100 | 100 | 500 | 500 |
+
+On a healthy network Postgres roughly halves the wait, because a write no longer rewrites the
+whole file. It is not ten times faster, and that is expected here: inside one process the
+store still runs one call at a time (the same ordering promise as the file store), and one
+delivery is still four round trips, each with its own commit. What Postgres really buys is in
+scenario S15 above: two server processes on one database.
 
 ## 4. The device page in a real browser
 
@@ -327,3 +389,7 @@ Found by running the real thing, after the unit tests and two code reviews were 
 | `docker compose up --build` | Nothing wrong: a booking was delivered, the page was served, and the data was still there after a restart of the server container | Run once by hand, not part of CI |
 | QA scenario S13, first design | A browser that opens a code URL also asks for `/favicon.ico`. That request counted as a failed lookup, so ten page loads would have locked a guest out | Fixed before it shipped: only a well formed code that no booking has counts as a miss |
 | First real `npm run chaos` | The report said "flagged stuck: 0" from a flag that the ack clears, so it would always say 0 | Fixed: counted from the number of attempts |
+| QA scenario S14, first version | It failed although the fix was in place | The scenario was wrong, not the fix: the simulated device only tells the server it is online when it comes back from `offline`. Corrected. It now passes with the fix and fails on the `v1.1` code |
+| First run of the Postgres store tests | 1 of 84 store tests failed: the update callback could change the stored delivery, because its copy shared the `history` array | Fixed with a deep copy. The session that wrote the store could not reach a database, so this was the first time any of its code ran |
+| QA scenario S15, first versions | The script hung, then reported `202/200` for two posts of one reservation as a failure | Both were mistakes in the script: it waited on the server processes, not on the two requests, and the protocol says a repeat gets `200`. The server was right |
+| `docker compose up --build`, again with the extras, on both stores | Nothing wrong. Default: file store, no database container started. With `STORE=pg` and `--profile pg`: the booking was a row in Postgres and was still found after a restart of the server container | Run by hand, not part of CI |

@@ -1,6 +1,6 @@
 # Design
 
-The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 13 came with
+The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 14 came with
 the extras rounds after `v1.0`.
 
 ## The two processes
@@ -110,7 +110,16 @@ be touched: the send owns it. So the call only leaves a mark on it. If that send
 gets no ack, the retry goes out at once and the mark is gone. One early retry per call, then the
 normal backoff again, so a device that keeps failing cannot turn this into a tight loop.
 
+**14. The store is an interface, and Postgres proves it.**
+Everything talks to `Store`: seven methods, each one atomic. The file store keeps that promise with
+one in-process queue and a whole-file rewrite, which is honest for "no database" and wrong for more
+than one process. `PgStore` keeps the same promise with the database: unique constraints for "one
+booking per code" and "one per reservation", booking and delivery in one transaction, the claim as
+one `UPDATE ... FOR UPDATE SKIP LOCKED`, and the compare-and-set under a row lock. No other file
+changed to add it, and the same contract tests run against all three stores. With it, two server
+processes share one database and a message is still sent once (QA scenario S15).
+
 ## What this does not handle
 
-One server process only, a lookup limit that is per IP and in memory, and every store write is
-O(n). The README lists these under NOT BUILT with what I would do about each.
+With the default file store: one server process only, and every store write is O(n). With both
+stores: a lookup limit that is per IP and in memory. The README lists these under NOT BUILT with what I would do about each.
