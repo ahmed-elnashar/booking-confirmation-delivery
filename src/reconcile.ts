@@ -20,7 +20,7 @@ export interface ReconcileCounts {
   pending: number;
   inFlight: number;
   delivered: number;
-  /** Deliveries flagged stuck at any time. The flag stays true after delivery. */
+  /** Deliveries flagged stuck right now. The ack clears the flag, so a delivered one is never counted. */
   stuck: number;
   /** Messages a device shows while the store does not have them DELIVERED yet: the ack may be on its way. */
   awaitingAck: number;

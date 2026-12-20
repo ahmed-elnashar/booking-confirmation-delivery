@@ -37,7 +37,7 @@ export function computeMetrics(deliveries: Delivery[], at: number): Metrics {
     }
     if (d.state === 'PENDING') metrics.pending += 1;
     else metrics.inFlight += 1;
-    // A delivered job may still carry stuck: true from before its ack, but it no longer needs anyone.
+    // Counted only for deliveries that still need someone. The ack clears the flag anyway.
     if (d.stuck) metrics.stuck += 1;
     oldestCreatedAt = Math.min(oldestCreatedAt, Date.parse(d.createdAt));
   }

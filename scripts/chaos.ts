@@ -74,8 +74,11 @@ export interface PhaseReport {
   attemptsPerDelivery: Spread | null;
   devicesReceived: number;
   devicesDisplayed: number;
-  /** The stuck flag stays true after delivery, so this counts every delivery that was ever flagged. */
-  flaggedStuck: number;
+  /**
+   * Deliveries that needed ALERT_AFTER_ATTEMPTS sends or more, so they raised the stuck alert at some
+   * point. Counted from `attempts`: the stuck flag itself is cleared by the ack.
+   */
+  reachedStuckAlert: number;
   wallClockMs: number;
 }
 
@@ -261,8 +264,8 @@ export async function runChaos(
     const devices = await http.devices();
 
     // 4. Report.
-    report.baseline = phaseReport('base-', baseGuests, snapshot, devices, baselineMs);
-    report.chaos = phaseReport('chaos-', chaosGuests, snapshot, devices, chaosMs);
+    report.baseline = phaseReport('base-', baseGuests, snapshot, devices, baselineMs, baseConfig.alertAfterAttempts);
+    report.chaos = phaseReport('chaos-', chaosGuests, snapshot, devices, chaosMs, baseConfig.alertAfterAttempts);
     print('');
     print('4. Report');
     for (const line of reportTable(report.baseline, report.chaos)) print(`   ${line}`);
@@ -279,6 +282,11 @@ export async function runChaos(
     print('5. Reconcile the store file with the device views');
     report.reconcile = reconcile(snapshot, devices);
     for (const line of formatResult(report.reconcile)) print(`   ${line}`);
+    print(
+      report.reconcile.ok
+        ? '   RECONCILE OK: 0 problems'
+        : `   RECONCILE FAILED: ${report.reconcile.problems.length} problems`,
+    );
 
     // 6. Verdict.
     const reasons: string[] = [];
@@ -382,17 +390,18 @@ function phaseReport(
   snapshot: ReconcileSnapshot,
   devices: DeviceView[],
   wallClockMs: number,
+  alertAfterAttempts: number,
 ): PhaseReport {
   const deliveryByReservation = new Map(snapshot.deliveries.map((d) => [d.reservationId, d]));
   const bookings = snapshot.bookings.filter((b) => b.reservationId.startsWith(prefix));
   const times: number[] = [];
   const attempts: number[] = [];
-  let flaggedStuck = 0;
+  let reachedStuckAlert = 0;
   for (const booking of bookings) {
     const delivery = deliveryByReservation.get(booking.reservationId);
     if (!delivery) continue;
     attempts.push(delivery.attempts);
-    if (delivery.stuck) flaggedStuck += 1;
+    if (delivery.attempts >= alertAfterAttempts) reachedStuckAlert += 1;
     if (delivery.state === 'DELIVERED' && delivery.deliveredAt) {
       times.push(Date.parse(delivery.deliveredAt) - Date.parse(booking.createdAt));
     }
@@ -408,7 +417,7 @@ function phaseReport(
     attemptsPerDelivery: spread(attempts),
     devicesReceived: phaseDevices.reduce((sum, d) => sum + d.received, 0),
     devicesDisplayed: phaseDevices.reduce((sum, d) => sum + d.displayed, 0),
-    flaggedStuck,
+    reachedStuckAlert,
     wallClockMs,
   };
 }
@@ -428,7 +437,7 @@ function reportTable(baseline: PhaseReport, chaos: PhaseReport): string[] {
     ['attempts max', n(baseline.attemptsPerDelivery?.max), n(chaos.attemptsPerDelivery?.max)],
     ['device messages received', n(baseline.devicesReceived), n(chaos.devicesReceived)],
     ['device messages displayed', n(baseline.devicesDisplayed), n(chaos.devicesDisplayed)],
-    ['flagged stuck at any time', n(baseline.flaggedStuck), n(chaos.flaggedStuck)],
+    ['reached the stuck alert', n(baseline.reachedStuckAlert), n(chaos.reachedStuckAlert)],
     ['phase wall clock ms', n(baseline.wallClockMs), n(chaos.wallClockMs)],
   ];
   const labelWidth = Math.max(...rows.map((row) => row[0].length));
