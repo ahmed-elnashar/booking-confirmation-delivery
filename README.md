@@ -188,17 +188,20 @@ Cost of the Claude implementer sessions: about USD 9 for 33 minutes of machine t
 
 ## TIME SPENT
 
-Times come from `date` on my machine, logged as I went in [TIME_LOG.md](TIME_LOG.md). Only active
-time counts, breaks between sessions do not.
+About 3 hours and 6 minutes in total, inside the 4-hour box.
 
-| Session | Start | End | Minutes |
+| When | Start | End | Minutes |
 |---|---|---|---|
-| 1 | 2026-12-20 19:04 | 20:49 | 103 |
+| Before session 1: reading the brief, writing the design plan | 2026-12-20 17:43 | 18:52 | about 70 |
+| Session 1: everything in this repository | 2026-12-20 19:04 | 21:02 | 116 |
+| Total | | | about 186 |
 
-A 2-minute wait with no work (20:37 to 20:39) is left out. This table gets one more row for every
-later session, up to the tag `v1.0`.
+The session times come from `date` on my machine, logged as I went in [TIME_LOG.md](TIME_LOG.md).
+The time before session 1 comes from the timestamps of the email and of my plan file. A 2-minute
+wait with no work (20:37 to 20:39) is left out of session 1. The merge of the last pull request and
+the tag `v1.0` came right after 21:02 and are not counted.
 
-What the 103 minutes went into:
+What the 116 minutes of session 1 went into:
 
 | What | Minutes |
 |---|---|
@@ -211,13 +214,12 @@ What the 103 minutes went into:
 | PR 2 opened, three changes from my read, the extras built in parallel, QA scripts written | 7 |
 | Code reviews and their fixes, QA dry run, browser test (two passes) with page fixes, Docker run, first drafts of the docs | 19 |
 | PR 2 merged, PR 3 with two review rounds, final QA run, README, design page, QA page | 10 |
+| My read of PR 3, then PR 3 merged, PR 4 opened and reviewed | 6 |
+| My read of the README, the design page, the QA page and my defense notes. Meanwhile a fresh clone from GitHub ran HOW TO RUN | 7 |
 
-Two things to read this number honestly:
-
-- Several AI sessions worked at the same time, and reviews ran in the background while I read
-  diffs. So this is my wall-clock time, not the sum of what the machines did.
-- Reading the brief and writing the design plan happened before session 1 and was not timed with
-  `date`.
+One thing to read this number honestly: several AI sessions worked at the same time, and reviews
+ran in the background while I read diffs. So this is my wall-clock time, not the sum of what the
+machines did.
 
 ## DESIGN
 
