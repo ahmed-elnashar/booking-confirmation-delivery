@@ -17,8 +17,11 @@ export interface ServerDeps {
  * No real route has such a path (a test checks it), so nothing useful is lost.
  */
 export function redactUrl(url: string): string {
-  const queryStart = url.indexOf('?');
-  const pathname = queryStart === -1 ? url : url.slice(0, queryStart);
+  // A client may send the absolute form (`GET http://host/a2b34`). The router accepts it, so drop
+  // the origin before looking at the path.
+  const target = url.replace(/^https?:\/\/[^/?#]*/i, '');
+  const queryStart = target.indexOf('?');
+  const pathname = queryStart === -1 ? target : target.slice(0, queryStart);
   let segment = pathname.slice(1);
   // The router also accepts a percent-encoded code, and a trailing slash is one typo away.
   if (segment.endsWith('/')) segment = segment.slice(0, -1);

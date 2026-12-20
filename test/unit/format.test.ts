@@ -28,6 +28,12 @@ describe('redactUrl', () => {
     expect(redactUrl('/%61%32b34/?x=1')).toBe('/[code]');
   });
 
+  it('also hides a code sent as an absolute url', () => {
+    expect(redactUrl('http://host/a2b34')).toBe('/[code]');
+    expect(redactUrl('HTTPS://host:3000/A2B34?x=1')).toBe('/[code]');
+    expect(redactUrl('http://host/bookings')).toBe('http://host/bookings');
+  });
+
   it('keeps a url with broken percent-encoding as it is', () => {
     expect(redactUrl('/%zz')).toBe('/%zz');
   });
