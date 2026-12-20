@@ -140,31 +140,39 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     sends.add(send);
   }
 
-  async function tick(): Promise<void> {
+  async function sweepAndClaim(): Promise<void> {
     await sweepAckTimeouts();
     const claimed = await store.claimDue(now(), config.claimBatch, config.ackTimeoutMs);
     // Not awaited: one slow device must not hold up the others or the next tick.
     for (const delivery of claimed) startSend(delivery);
   }
 
+  async function tick(): Promise<void> {
+    // Skip, do not queue: a slow store would otherwise build an ever longer line of ticks. This only
+    // saves useless work. The real guard against sending one delivery twice is the atomic claimDue.
+    if (runningTick) return;
+    const run = sweepAndClaim();
+    runningTick = run;
+    try {
+      await run;
+    } finally {
+      runningTick = null;
+    }
+  }
+
   function start(): void {
     if (timer) return;
     timer = setInterval(() => {
-      // Skip, do not queue: a slow store would otherwise build an ever longer line of ticks.
-      if (runningTick) return;
-      runningTick = tick()
-        .catch((err: unknown) => log.error({ err }, 'dispatcher tick failed'))
-        .finally(() => {
-          runningTick = null;
-        });
+      tick().catch((err: unknown) => log.error({ err }, 'dispatcher tick failed'));
     }, config.tickMs);
   }
 
   async function stop(): Promise<void> {
     if (timer) clearInterval(timer);
     timer = null;
-    if (runningTick) await runningTick;
-    // A send can only be added by a tick, but loop anyway in case tick() was called directly.
+    // Its caller already gets the error, here we only wait for the tick to end.
+    if (runningTick) await runningTick.catch(() => {});
+    // A tick() called directly while stop() waits can still start sends, so loop until none are left.
     while (sends.size > 0) await Promise.all([...sends]);
   }
 

@@ -302,19 +302,60 @@ describe('dispatcher tick()', () => {
     expect(d.history.at(-1)!.attempt).toBe(HISTORY_LIMIT + 1);
   });
 
-  it('two tick() calls at the same time never send one delivery twice', async () => {
+  it('two dispatchers ticking at the same time on one store never send one delivery twice', async () => {
+    // tick() skips while its own tick runs, so overlapping ticks of ONE dispatcher never reach the
+    // store together. Two dispatchers do, which is what proves that claimDue is the real guarantee.
     // Store latency makes the calls of the ticks interleave.
-    const t = setup({ store: new MemoryStore({ latencyMs: 3 }), answer: status(200), config: { claimBatch: 7 } });
-    for (let i = 1; i <= 30; i++) await addDelivery(t.store, i);
+    const store = new MemoryStore({ latencyMs: 3 });
+    const a = setup({ store, answer: status(200), config: { claimBatch: 7 } });
+    const b = setup({ store, answer: status(200), config: { claimBatch: 7 } });
+    for (let i = 1; i <= 30; i++) await addDelivery(store, i);
 
-    await Promise.all([t.dispatcher.tick(), t.dispatcher.tick(), t.dispatcher.tick()]);
-    await Promise.all([t.dispatcher.tick(), t.dispatcher.tick(), t.dispatcher.tick()]);
-    await t.dispatcher.stop();
+    for (let round = 0; round < 3; round++) {
+      await Promise.all([a.dispatcher.tick(), b.dispatcher.tick()]);
+    }
+    await Promise.all([a.dispatcher.stop(), b.dispatcher.stop()]);
 
-    const ids = t.sent.map((m) => m.messageId);
+    const ids = [...a.sent, ...b.sent].map((m) => m.messageId);
+    expect(a.sent.length).toBeGreaterThan(0);
+    expect(b.sent.length).toBeGreaterThan(0);
     expect(ids).toHaveLength(30);
     expect(new Set(ids).size).toBe(30);
-    for (const d of await t.store.listDeliveries()) expect(d).toMatchObject({ state: 'IN_FLIGHT', attempts: 1 });
+    for (const d of await store.listDeliveries()) expect(d).toMatchObject({ state: 'IN_FLIGHT', attempts: 1 });
+  });
+
+  it('a tick() called while another tick runs returns at once and does nothing', async () => {
+    const gate = deferred<void>();
+    let lists = 0;
+    class SlowStore extends MemoryStore {
+      override async listDeliveries() {
+        lists++;
+        await gate.promise;
+        return super.listDeliveries();
+      }
+    }
+    const t = setup({ store: new SlowStore(), answer: status(200) });
+    await addDelivery(t.store, 1);
+
+    const first = t.dispatcher.tick();
+    // Resolves although the first tick is still blocked in the store.
+    await t.dispatcher.tick();
+    expect(lists).toBe(1);
+
+    // stop() waits for the running tick, even one that was not started by the timer.
+    let stopped = false;
+    const stopping = t.dispatcher.stop().then(() => (stopped = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stopped).toBe(false);
+
+    gate.resolve();
+    await first;
+    await stopping;
+    expect(t.sent).toEqual([expect.objectContaining({ messageId: 'msg-1', attempt: 1 })]);
+
+    // The flag is cleared once the tick ends, so the next one runs.
+    await t.dispatcher.tick();
+    expect(lists).toBe(2);
   });
 
   it('every log line carries reservationId and messageId, and never the confirmation code', async () => {
