@@ -54,8 +54,8 @@ Checkpoint 3, review findings and the documents:
 - Decided: the one open review finding (the "device is back online" shortcut can miss a delivery
   whose send is still open) is written under NOT BUILT, not fixed. Changed later, in the last
   extras round: fixed, with a test for the exact race and a scenario that fails on `v1.1`.
-- Decided: I had not sent questions to Pentice, so "never twice" and the public `GET /:code` are
-  stated as my own assumptions.
+- Decided: the brief left "never twice" and the public `GET /:code` open, so both are stated in
+  ASSUMPTIONS as my own choices.
 
 Checkpoint 4, the extras round:
 
