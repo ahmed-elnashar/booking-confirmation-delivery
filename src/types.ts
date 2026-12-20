@@ -70,7 +70,9 @@ export interface DeliveryExpectation {
   attempts?: number;
 }
 
-export type DeliveryPatch = Partial<Omit<Delivery, 'messageId' | 'reservationId' | 'guest' | 'confirmationCode' | 'createdAt'>>;
+export type DeliveryPatch = Partial<
+  Omit<Delivery, 'messageId' | 'reservationId' | 'guest' | 'confirmationCode' | 'createdAt'>
+>;
 
 /**
  * The only way to read or write state. Every method is async, as if it was real I/O.

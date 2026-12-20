@@ -45,7 +45,10 @@ export class DeviceRegistry {
     return previousMode;
   }
 
-  receive(guest: string, message: { messageId: string; confirmationCode: string; reservationId: string }): { duplicate: boolean; item: InboxItem } {
+  receive(
+    guest: string,
+    message: { messageId: string; confirmationCode: string; reservationId: string },
+  ): { duplicate: boolean; item: InboxItem } {
     const device = this.state(guest);
     let item = device.inboxById.get(message.messageId);
     const duplicate = item !== undefined;
@@ -68,13 +71,30 @@ export class DeviceRegistry {
   private state(guest: string): DeviceState {
     let device = this.devices.get(guest);
     if (!device) {
-      device = { guest, mode: 'online', dropRate: 0.5, slowAckMs: 5000, received: 0, displayed: 0, inbox: [], inboxById: new Map() };
+      device = {
+        guest,
+        mode: 'online',
+        dropRate: 0.5,
+        slowAckMs: 5000,
+        received: 0,
+        displayed: 0,
+        inbox: [],
+        inboxById: new Map(),
+      };
       this.devices.set(guest, device);
     }
     return device;
   }
 
   private view(device: DeviceState): DeviceView {
-    return { guest: device.guest, mode: device.mode, dropRate: device.dropRate, slowAckMs: device.slowAckMs, received: device.received, displayed: device.displayed, inbox: device.inbox.map((item) => ({ ...item })) };
+    return {
+      guest: device.guest,
+      mode: device.mode,
+      dropRate: device.dropRate,
+      slowAckMs: device.slowAckMs,
+      received: device.received,
+      displayed: device.displayed,
+      inbox: device.inbox.map((item) => ({ ...item })),
+    };
   }
 }

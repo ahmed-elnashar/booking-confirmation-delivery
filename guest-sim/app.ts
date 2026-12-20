@@ -13,9 +13,18 @@ const messageSchema = z.object({
   attempt: z.number().int().positive(),
   sentAt: z.string(),
 });
-const modeSchema = z.object({ mode: z.enum(modes), dropRate: z.number().min(0).max(1).optional(), slowAckMs: z.number().int().min(0).optional() });
+const modeSchema = z.object({
+  mode: z.enum(modes),
+  dropRate: z.number().min(0).max(1).optional(),
+  slowAckMs: z.number().int().min(0).optional(),
+});
 
-export function buildGuestSim(deps: { config: GuestSimConfig; fetchImpl?: typeof fetch; random?: () => number; logger?: boolean }): FastifyInstance {
+export function buildGuestSim(deps: {
+  config: GuestSimConfig;
+  fetchImpl?: typeof fetch;
+  random?: () => number;
+  logger?: boolean;
+}): FastifyInstance {
   const app = Fastify({ logger: deps.logger ?? true });
   const fetchImpl = deps.fetchImpl ?? fetch;
   const random = deps.random ?? Math.random;
@@ -67,19 +76,24 @@ export function buildGuestSim(deps: { config: GuestSimConfig; fetchImpl?: typeof
   app.put<{ Params: { guest: string } }>('/devices/:guest/mode', async (request, reply) => {
     let body: unknown;
     try {
-      body = typeof request.body === 'string' ? JSON.parse(request.body) as unknown : request.body;
+      body = typeof request.body === 'string' ? (JSON.parse(request.body) as unknown) : request.body;
     } catch {
       return reply.code(400).send({ error: 'invalid_request' });
     }
     const parsed = modeSchema.safeParse(body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const guest = request.params.guest;
-    const previousMode = registry.setMode(guest, parsed.data as { mode: DeviceMode; dropRate?: number; slowAckMs?: number });
+    const previousMode = registry.setMode(
+      guest,
+      parsed.data as { mode: DeviceMode; dropRate?: number; slowAckMs?: number },
+    );
     const view = registry.get(guest);
     if (previousMode === 'offline' && view.mode !== 'offline') {
       reply.raw.once('finish', () => {
         void fetchImpl(`${deps.config.serverBaseUrl}/devices/${encodeURIComponent(guest)}/online`, { method: 'POST' })
-          .then((response) => { if (!response.ok) app.log.warn({ status: response.status, guest }, 'online notification failed'); })
+          .then((response) => {
+            if (!response.ok) app.log.warn({ status: response.status, guest }, 'online notification failed');
+          })
           .catch((err: unknown) => app.log.warn({ err, guest }, 'online notification failed'));
       });
     }
@@ -90,7 +104,9 @@ export function buildGuestSim(deps: { config: GuestSimConfig; fetchImpl?: typeof
     registry.countAck(guest, messageId);
     try {
       const response = await fetchImpl(`${deps.config.serverBaseUrl}/acks`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messageId, ackToken }),
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messageId, ackToken }),
       });
       if (!response.ok) app.log.warn({ status: response.status, guest, messageId }, 'ack failed');
     } catch (err) {

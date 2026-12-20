@@ -10,23 +10,52 @@ const makeApp = (options: Partial<Parameters<typeof buildGuestSim>[0]> = {}) => 
   apps.push(app);
   return app;
 };
-afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
 
 function message(messageId = 'm1', attempt = 1) {
-  return { messageId, confirmationCode: 'a2b34', reservationId: 'R1', attempt, sentAt: new Date().toISOString(), ackToken: `token-${messageId}` };
+  return {
+    messageId,
+    confirmationCode: 'a2b34',
+    reservationId: 'R1',
+    attempt,
+    sentAt: new Date().toISOString(),
+    ackToken: `token-${messageId}`,
+  };
 }
-async function deliver(app: ReturnType<typeof makeApp>, guest: string, body: object, raw = JSON.stringify(body), signature: string | null = signBody(config.webhookSecret, raw)) {
-  return app.inject({ method: 'POST', url: `/devices/${encodeURIComponent(guest)}/inbox`, headers: { 'content-type': 'application/json', ...(signature !== null ? { 'x-signature': signature } : {}) }, payload: raw });
+async function deliver(
+  app: ReturnType<typeof makeApp>,
+  guest: string,
+  body: object,
+  raw = JSON.stringify(body),
+  signature: string | null = signBody(config.webhookSecret, raw),
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/devices/${encodeURIComponent(guest)}/inbox`,
+    headers: { 'content-type': 'application/json', ...(signature !== null ? { 'x-signature': signature } : {}) },
+    payload: raw,
+  });
 }
 async function waitFor(check: () => boolean) {
-  for (let i = 0; i < 50; i += 1) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  for (let i = 0; i < 50; i += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
-const readDevice = async (app: ReturnType<typeof makeApp>, guest = 'ana@example.com') => (await app.inject(`/devices/${encodeURIComponent(guest)}`)).json();
+const readDevice = async (app: ReturnType<typeof makeApp>, guest = 'ana@example.com') =>
+  (await app.inject(`/devices/${encodeURIComponent(guest)}`)).json();
 
 describe('guest-sim', () => {
   it('stores an online message and sends its ack', async () => {
     const calls: Array<{ url: string; body?: string }> = [];
-    const app = makeApp({ fetchImpl: async (input, init) => { calls.push({ url: String(input), body: init?.body as string }); return new Response(null, { status: 204 }); } });
+    const app = makeApp({
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), body: init?.body as string });
+        return new Response(null, { status: 204 });
+      },
+    });
     const response = await deliver(app, 'ana@example.com', message());
     await waitFor(() => calls.length === 1);
     expect(response.statusCode).toBe(200);
@@ -38,7 +67,12 @@ describe('guest-sim', () => {
 
   it('dedupes a repeated message and acks it again', async () => {
     const calls: string[] = [];
-    const app = makeApp({ fetchImpl: async (_url, init) => { calls.push(String(init?.body)); return new Response(null, { status: 204 }); } });
+    const app = makeApp({
+      fetchImpl: async (_url, init) => {
+        calls.push(String(init?.body));
+        return new Response(null, { status: 204 });
+      },
+    });
     await deliver(app, 'ana@example.com', message());
     const response = await deliver(app, 'ana@example.com', message('m1', 2));
     await waitFor(() => calls.length === 2);
@@ -56,12 +90,19 @@ describe('guest-sim', () => {
 
   it('rejects bad, missing, and changed signatures without storing', async () => {
     const calls: unknown[] = [];
-    const app = makeApp({ fetchImpl: async (...args) => { calls.push(args); return new Response(null, { status: 204 }); } });
+    const app = makeApp({
+      fetchImpl: async (...args) => {
+        calls.push(args);
+        return new Response(null, { status: 204 });
+      },
+    });
     const raw = JSON.stringify(message());
     expect((await deliver(app, 'ana@example.com', message(), raw, 'sha256=bad')).statusCode).toBe(401);
     expect((await deliver(app, 'ana@example.com', message(), raw, null)).statusCode).toBe(401);
     const changed = JSON.stringify({ ...message(), confirmationCode: 'b2c34' });
-    expect((await deliver(app, 'ana@example.com', message(), changed, signBody(config.webhookSecret, raw))).statusCode).toBe(401);
+    expect(
+      (await deliver(app, 'ana@example.com', message(), changed, signBody(config.webhookSecret, raw))).statusCode,
+    ).toBe(401);
     expect((await readDevice(app)).received).toBe(0);
     expect(calls).toHaveLength(0);
   });
@@ -84,7 +125,12 @@ describe('guest-sim', () => {
 
   it('stores a lose-ack message without sending an ack', async () => {
     const calls: unknown[] = [];
-    const app = makeApp({ fetchImpl: async (...args) => { calls.push(args); return new Response(null); } });
+    const app = makeApp({
+      fetchImpl: async (...args) => {
+        calls.push(args);
+        return new Response(null);
+      },
+    });
     await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'lose-ack' } });
     await deliver(app, 'ana', message());
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -94,7 +140,12 @@ describe('guest-sim', () => {
 
   it('delays a slow ack until slowAckMs', async () => {
     const calls: number[] = [];
-    const app = makeApp({ fetchImpl: async () => { calls.push(Date.now()); return new Response(null); } });
+    const app = makeApp({
+      fetchImpl: async () => {
+        calls.push(Date.now());
+        return new Response(null);
+      },
+    });
     await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'slow-ack', slowAckMs: 30 } });
     const started = Date.now();
     await deliver(app, 'ana', message());
@@ -106,7 +157,13 @@ describe('guest-sim', () => {
 
   it('ignores rejected and non-2xx ack calls', async () => {
     let count = 0;
-    const app = makeApp({ fetchImpl: async () => { count += 1; if (count === 1) throw new Error('offline'); return new Response(null, { status: 500 }); } });
+    const app = makeApp({
+      fetchImpl: async () => {
+        count += 1;
+        if (count === 1) throw new Error('offline');
+        return new Response(null, { status: 500 });
+      },
+    });
     await expect(deliver(app, 'ana', message('m1'))).resolves.toMatchObject({ statusCode: 200 });
     await expect(deliver(app, 'ana', message('m2'))).resolves.toMatchObject({ statusCode: 200 });
     await waitFor(() => count === 2);
@@ -116,17 +173,31 @@ describe('guest-sim', () => {
   it('serves device defaults and validates mode updates', async () => {
     const app = makeApp();
     expect(await readDevice(app)).toMatchObject({ mode: 'online', dropRate: 0.5, slowAckMs: 5000 });
-    const updated = await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'slow-ack', dropRate: 0.2, slowAckMs: 10 } });
+    const updated = await app.inject({
+      method: 'PUT',
+      url: '/devices/ana/mode',
+      payload: { mode: 'slow-ack', dropRate: 0.2, slowAckMs: 10 },
+    });
     expect(updated.json()).toMatchObject({ mode: 'slow-ack', dropRate: 0.2, slowAckMs: 10 });
-    expect((await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'bad' } })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'online', dropRate: 1.1 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'bad' } })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'online', dropRate: 1.1 } }))
+        .statusCode,
+    ).toBe(400);
     await app.inject({ method: 'PUT', url: '/devices/bob/mode', payload: { mode: 'offline' } });
     expect((await app.inject('/devices')).json().devices).toHaveLength(3);
   });
 
   it('notifies the server only when a device leaves offline mode', async () => {
     const urls: string[] = [];
-    const app = makeApp({ fetchImpl: async (url) => { urls.push(String(url)); return new Response(null, { status: 204 }); } });
+    const app = makeApp({
+      fetchImpl: async (url) => {
+        urls.push(String(url));
+        return new Response(null, { status: 204 });
+      },
+    });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'offline' } });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'online' } });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'flaky' } });
@@ -136,7 +207,12 @@ describe('guest-sim', () => {
 
   it('clears a pending slow ack when the app closes', async () => {
     let count = 0;
-    const app = makeApp({ fetchImpl: async () => { count += 1; return new Response(null); } });
+    const app = makeApp({
+      fetchImpl: async () => {
+        count += 1;
+        return new Response(null);
+      },
+    });
     await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'slow-ack', slowAckMs: 40 } });
     await deliver(app, 'ana', message());
     await app.close();
@@ -145,7 +221,13 @@ describe('guest-sim', () => {
   });
 
   it('loads config defaults and overrides', () => {
-    expect(loadGuestSimConfig({})).toEqual({ port: 4000, serverBaseUrl: 'http://localhost:3000', webhookSecret: 'dev-webhook-secret' });
-    expect(loadGuestSimConfig({ GUEST_PORT: '4500', SERVER_BASE_URL: 'http://example.test', WEBHOOK_SECRET: 'x' })).toEqual({ port: 4500, serverBaseUrl: 'http://example.test', webhookSecret: 'x' });
+    expect(loadGuestSimConfig({})).toEqual({
+      port: 4000,
+      serverBaseUrl: 'http://localhost:3000',
+      webhookSecret: 'dev-webhook-secret',
+    });
+    expect(
+      loadGuestSimConfig({ GUEST_PORT: '4500', SERVER_BASE_URL: 'http://example.test', WEBHOOK_SECRET: 'x' }),
+    ).toEqual({ port: 4500, serverBaseUrl: 'http://example.test', webhookSecret: 'x' });
   });
 });

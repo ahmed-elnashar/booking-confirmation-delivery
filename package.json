@@ -10,8 +10,9 @@
     "start": "tsx src/main.ts",
     "start:guest": "tsx guest-sim/main.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "test": "vitest run"
+    "lint": "eslint . && prettier --check .",
+    "test": "vitest run",
+    "format": "prettier --write ."
   },
   "dependencies": {
     "fastify": "^5.12.10",
@@ -21,6 +22,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
