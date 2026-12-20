@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { CODE_PATTERN } from '../codes';
 import type { Booking, Delivery, Store } from '../types';
+import { createLookupLimiter } from './lookup-limit';
 
 export const MAX_CODE_TRIES = 10;
 
@@ -51,7 +52,13 @@ function bookingAccepted(reservationId: string, status: 'pending_delivery' | 'de
   return { reservationId, status, links: { delivery: `/bookings/${reservationId}/delivery` } };
 }
 
-export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (app, { store, generateCode, now }) => {
+export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
+  app,
+  { store, generateCode, now, lookupMissLimit, lookupMissWindowMs },
+) => {
+  // One limiter per registration, so every app (and every test app) has its own counters.
+  const lookupLimiter = createLookupLimiter({ limit: lookupMissLimit, windowMs: lookupMissWindowMs, now });
+
   /** Answer for a reservation that already has a booking: a repeat (200) or a conflict (409). */
   async function answerExisting(reply: FastifyReply, existing: Booking, guest: string) {
     if (!sameGuest(existing.guest, guest)) {
@@ -137,12 +144,25 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (ap
   });
 
   app.get<{ Params: { code: string } }>('/:code', async (request, reply) => {
+    // Codes can be scanned, so an address with too many misses is stopped before the store is read,
+    // even for a right code. The body never repeats the code that was asked for.
+    const ip = request.ip;
+    const retryAfter = lookupLimiter.blockedFor(ip);
+    if (retryAfter > 0) {
+      return reply
+        .code(429)
+        .header('retry-after', String(retryAfter))
+        .send({ error: 'too_many_requests', message: `Too many failed lookups, retry in ${retryAfter} s` });
+    }
     const code = request.params.code.toLowerCase();
     if (!CODE_PATTERN.test(code)) {
+      // Not counted as a miss: a badly formed code can never be a guess that finds a booking, and a
+      // browser that opens a code URL also asks for /favicon.ico, which lands here.
       return reply.code(400).send({ error: 'invalid_code', message: 'A code is 5 characters of a-z and 0-9' });
     }
     const booking = await store.getByCode(code);
     if (!booking) {
+      lookupLimiter.recordMiss(ip);
       return reply.code(404).send({ error: 'not_found', message: 'Unknown confirmation code' });
     }
     const delivery = await store.getDeliveryByReservation(booking.reservationId);
