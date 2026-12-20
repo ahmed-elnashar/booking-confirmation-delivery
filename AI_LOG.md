@@ -1,6 +1,6 @@
 # AI log
 
-Written while working, not after. It feeds the "AI LOG" section of the README.
+Written while working, not after. It feeds the "AI LOG" section of the README and its long version, [docs/AI.md](docs/AI.md).
 
 ## How the work is split
 

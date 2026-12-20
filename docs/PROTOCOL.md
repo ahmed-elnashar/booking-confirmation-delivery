@@ -244,7 +244,7 @@ The server exits at start if one of the three is missing, and the simulator if `
 missing. `DEV_SECRETS=1` allows the known demo values (`dev-webhook-secret`, `dev-ack-secret`,
 `dev-ops-token`) for a run on one machine. Without that flag those three values are refused too.
 One `WEBHOOK_SECRET` is shared by every device and both directions, and a signed call carries no
-check of its age (README, NOT BUILT).
+check of its age (see [NOT-BUILT.md](NOT-BUILT.md)).
 
 ## 3. Delivery states
 

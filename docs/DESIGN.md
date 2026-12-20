@@ -49,7 +49,7 @@ can both see "free". The route only retries with a new code when the store says 
 **2. The booking and its delivery job are one write.**
 There is no moment where a booking exists without a delivery job. A crash of the process right
 after the POST cannot lose a confirmation. (A power cut can lose the last write of the file store:
-the folder is not synced after the rename. README, NOT BUILT.)
+the folder is not synced after the rename. See [NOT-BUILT.md](NOT-BUILT.md).)
 
 **3. A 2xx from the device is not the ack.**
 A 2xx only says the network carried the message. The device acks with a separate call that carries
@@ -105,8 +105,8 @@ There are 60 million codes and `GET /:code` is public. An address that asks for 
 a minute gets `429` on every lookup until the minute ends, also for a right code, or the scan would
 just go on. A lookup that finds a booking never counts, so a right code is never held against
 anyone. (A guest can still get `429` while their address is blocked by someone else's guesses, for
-example on a shared Wi-Fi: README, NOT BUILT.) A badly formed code does not count either: it can never hit, and a browser's
-`/favicon.ico` request looks like one.
+example on a shared Wi-Fi: see [NOT-BUILT.md](NOT-BUILT.md).) A badly formed code does not count
+either: it can never hit, and a browser's `/favicon.ico` request looks like one.
 
 **12. The books can be checked.**
 `npm run reconcile` reads the store file and checks what must always be true: one delivery per
@@ -172,4 +172,4 @@ run and Docker make random secrets of their own.
 - A booking made while the server is shutting down is saved, and sent at the next start.
 - One webhook secret is shared by every device and both directions.
 
-The README lists most of these under NOT BUILT with what I would do about each.
+[NOT-BUILT.md](NOT-BUILT.md) lists most of these with what I would do about each.
