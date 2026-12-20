@@ -147,11 +147,14 @@
       /* One card per row: the inbox table needs the full width to show every column. */
       #devices {
         display: grid;
-        grid-template-columns: 1fr;
+        /* minmax(0, ...) lets a card shrink below its content, so a wide table scrolls inside the
+           card instead of making the whole page wider than a phone screen. */
+        grid-template-columns: minmax(0, 1fr);
         gap: 12px;
       }
       #devices .card {
         margin: 0;
+        min-width: 0;
       }
       @media (max-width: 640px) {
         .row label {
