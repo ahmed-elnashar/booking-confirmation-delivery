@@ -155,8 +155,8 @@ export interface Config {
    */
   opsToken: string;
   /**
-   * LOOKUP_MISS_LIMIT, default 10. How many failed `GET /:code` lookups (400 or 404) one IP may
-   * make per window before every lookup from it gets 429. 0 turns the limit off.
+   * LOOKUP_MISS_LIMIT, default 10. How many `GET /:code` lookups of an unknown code (404) one IP
+   * may make per window before every lookup from it gets 429. 0 turns the limit off.
    */
   lookupMissLimit: number;
   /** LOOKUP_MISS_WINDOW_MS, default 60000. Length of that window. */

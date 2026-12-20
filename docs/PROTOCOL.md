@@ -49,12 +49,18 @@ The code is lowercased first, so `A2B34` finds `a2b34`.
 
 - `guest` is masked: `ana@example.com` becomes `a***@example.com`, anything without `@` becomes its
   first character plus `***`.
-- **Limit on failed lookups.** Every `400` and `404` of this route counts as a miss for the caller's
-  IP address. After `LOOKUP_MISS_LIMIT` misses (default 10) inside one window of
-  `LOOKUP_MISS_WINDOW_MS` (default 60 s), every lookup from that IP, right code or not, gets
-  `429` `{ "error": "too_many_requests", "message" }` with a `Retry-After` header in seconds, until
-  the window ends. A lookup that finds a booking never counts. `LOOKUP_MISS_LIMIT=0` turns it off.
-  The counters live in memory, per process.
+- **Limit on failed lookups.** Every `404` of this route (a well formed code that no booking has)
+  counts as a miss for the caller's IP address. After `LOOKUP_MISS_LIMIT` misses (default 10) inside
+  one window of `LOOKUP_MISS_WINDOW_MS` (default 60 s, starting at the first miss), every lookup
+  from that IP, right code or not, gets `429` `{ "error": "too_many_requests", "message" }` with a
+  `Retry-After` header in seconds, until the window ends. `LOOKUP_MISS_LIMIT=0` turns it off.
+  - A lookup that finds a booking never counts.
+  - A badly formed code (`400`) never counts: it cannot be a guess that finds a booking, and a
+    browser that opens a code URL also asks for `/favicon.ico`, which is such a request.
+  - The counters live in memory, per process, keyed by the address of the connection. Behind a
+    reverse proxy that is the proxy's address.
+  - Requests sent at the same moment from one address may overshoot the limit by the number that
+    are in flight.
 - `delivery.status` is `PENDING`, `IN_FLIGHT` or `DELIVERED`.
 
 ### GET /bookings/:reservationId/delivery

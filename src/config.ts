@@ -29,7 +29,7 @@ export function loadConfig(env: Env = process.env): Config {
     claimBatch: readNumber(env, 'CLAIM_BATCH', 50, { integer: true, min: 1 }),
     shutdownGraceMs: readNumber(env, 'SHUTDOWN_GRACE_MS', 3000),
     opsToken: readString(env, 'OPS_TOKEN', ''),
-    lookupMissLimit: readNumber(env, 'LOOKUP_MISS_LIMIT', 10, { integer: true }),
+    lookupMissLimit: readNumber(env, 'LOOKUP_MISS_LIMIT', 10, { integer: true, min: 0 }),
     lookupMissWindowMs: readNumber(env, 'LOOKUP_MISS_WINDOW_MS', 60000, { min: 1 }),
   };
 
