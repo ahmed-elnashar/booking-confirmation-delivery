@@ -22,7 +22,10 @@ Only active time counts. Breaks between sessions are not in the total.
 | 1 | Lane C (delivery engine) runs; meanwhile checkpoint fixes, review rounds 1 and 2 on PR 1, merge of PR 1 | 2026-12-20 19:41 | 19:55 | 14 |
 | 1 | Review of Lane C, rebase onto main | 2026-12-20 19:55 | 19:57 | 2 |
 | 1 | Checkpoint: Ahmed reads the delivery engine and decides on 7 design points | 2026-12-20 19:57 | 20:11 | 14 |
-| 1 | PR 2 opened, debate review started; Lane C2 (three checkpoint changes), Lane D (health, metrics, demo, Docker) and Lane E (guest UI) run in parallel | 2026-12-20 20:11 | | |
+| 1 | PR 2 opened, debate review round 1; Lane C2 (three checkpoint changes), Lane D (health, metrics, demo, Docker) and Lane E (guest UI) run in parallel; QA scripts written meanwhile | 2026-12-20 20:11 | 20:18 | 7 |
+| 1 | Review of Lanes C2, D, E; review fix; rebase; review round 2 on PR 2; backend QA dry run; UI evidence with Playwright (two passes) and page fixes; Docker run; README and design page drafted | 2026-12-20 20:18 | 20:37 | 19 |
+| 1 | Waiting for Ahmed's decisions on PR 2 and PR 3 (no work done) | 2026-12-20 20:37 | 20:39 | waiting |
+| 1 | PR 2 merged, PR 3 opened, review and CI | 2026-12-20 20:39 | | |
 
 Not timed by `date`: reading the brief and writing the plan before session 1. Ahmed adds that time
 to the total by hand.
