@@ -149,4 +149,16 @@ export interface Config {
    * then for the acks of the last sends. When it runs out the server closes anyway.
    */
   shutdownGraceMs: number;
+  /**
+   * OPS_TOKEN, default '' (ops routes are off). The `/ops/*` routes want it in the `x-ops-token`
+   * header. `/health` and `/metrics` stay open.
+   */
+  opsToken: string;
+  /**
+   * LOOKUP_MISS_LIMIT, default 10. How many `GET /:code` lookups of an unknown code (404) one IP
+   * may make per window before every lookup from it gets 429. 0 turns the limit off.
+   */
+  lookupMissLimit: number;
+  /** LOOKUP_MISS_WINDOW_MS, default 60000. Length of that window. */
+  lookupMissWindowMs: number;
 }

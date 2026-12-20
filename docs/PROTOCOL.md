@@ -49,6 +49,18 @@ The code is lowercased first, so `A2B34` finds `a2b34`.
 
 - `guest` is masked: `ana@example.com` becomes `a***@example.com`, anything without `@` becomes its
   first character plus `***`.
+- **Limit on failed lookups.** Every `404` of this route (a well formed code that no booking has)
+  counts as a miss for the caller's IP address. After `LOOKUP_MISS_LIMIT` misses (default 10) inside
+  one window of `LOOKUP_MISS_WINDOW_MS` (default 60 s, starting at the first miss), every lookup
+  from that IP, right code or not, gets `429` `{ "error": "too_many_requests", "message" }` with a
+  `Retry-After` header in seconds, until the window ends. `LOOKUP_MISS_LIMIT=0` turns it off.
+  - A lookup that finds a booking never counts.
+  - A badly formed code (`400`) never counts: it cannot be a guess that finds a booking, and a
+    browser that opens a code URL also asks for `/favicon.ico`, which is such a request.
+  - The counters live in memory, per process, keyed by the address of the connection. Behind a
+    reverse proxy that is the proxy's address.
+  - Requests sent at the same moment from one address may overshoot the limit by the number that
+    are in flight.
 - `delivery.status` is `PENDING`, `IN_FLIGHT` or `DELIVERED`.
 
 ### GET /bookings/:reservationId/delivery
@@ -102,6 +114,45 @@ nothing extra.
 
 - `/health`: `200` `{ "status": "ok" }`.
 - `/metrics`: `200` `{ "pending", "inFlight", "delivered", "stuck", "attemptsTotal", "oldestPendingAgeSeconds" }`.
+
+### Ops routes: GET /ops/deliveries and POST /ops/deliveries/:messageId/resend
+
+For a person on call. Both want the header `x-ops-token: <OPS_TOKEN>`.
+
+| Case | Status | Body |
+|---|---|---|
+| `OPS_TOKEN` is not set on the server | `503` | `{ "error": "ops_disabled", "message" }` |
+| Header missing or wrong | `401` | `{ "error": "invalid_ops_token", "message" }` |
+
+The token check comes before anything else, also before the store is read.
+
+**`GET /ops/deliveries`** lists the deliveries that are not `DELIVERED`, oldest first.
+`?stuck=true` keeps only the ones flagged `stuck`.
+
+`200`: `{ "deliveries": [ { "messageId", "reservationId", "guest", "state", "attempts", "stuck",
+"createdAt", "ageSeconds", "nextAttemptAt", "lastAttempt" } ] }`
+
+- `guest` is masked like in `GET /:code`. The confirmation code is never in this response.
+- `nextAttemptAt` is an ISO time, or `null` while the delivery is `IN_FLIGHT`.
+- `lastAttempt` is `{ "attempt", "sentAt", "outcome", "httpStatus", "error" }` or `null` before the
+  first send.
+
+**`POST /ops/deliveries/:messageId/resend`** asks for one more send now, without waiting for the
+backoff. It never makes a new message: same `messageId`, same code, and `attempts` and `stuck` are
+not reset. So a device that already has the message drops the repeat, and calling this twice does
+no harm.
+
+| State of the delivery | Status | Body |
+|---|---|---|
+| `PENDING` | `202` | `{ "messageId", "state": "PENDING", "resent": true }`, `nextAttemptAt` is now |
+| `IN_FLIGHT` (a send is open, the lease will retry it) | `202` | `{ "messageId", "state": "IN_FLIGHT", "resent": false }`, nothing changes |
+| `DELIVERED` | `409` | `{ "error": "already_delivered", "message" }`, nothing changes |
+| Unknown `messageId` | `404` | `{ "error": "not_found", "message" }` |
+
+The change is a compare-and-set on `PENDING`. If the dispatcher claims the delivery or the ack
+arrives in between, the route reads it again and answers by the new state. A `PENDING` delivery
+that is already overdue keeps its place in the line. Unknown paths under `/ops/` get the normal
+`404` without a token check.
 
 ## 2. Server to device: the confirmation message
 

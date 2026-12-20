@@ -10,6 +10,8 @@
     "start": "tsx src/main.ts",
     "start:guest": "tsx guest-sim/main.ts",
     "demo": "tsx scripts/demo.ts",
+    "chaos": "tsx scripts/chaos.ts",
+    "reconcile": "tsx scripts/reconcile.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
     "test": "vitest run",

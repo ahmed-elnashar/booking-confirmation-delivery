@@ -82,10 +82,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     store: deps.store,
     generateCode: deps.generateCode ?? (() => defaultGenerateCode()),
     now,
+    lookupMissLimit: deps.config.lookupMissLimit,
+    lookupMissWindowMs: deps.config.lookupMissWindowMs,
   });
   app.register(ackRoutes, { store: deps.store, ackSecret: deps.config.ackSecret, now });
   app.register(deviceRoutes, { store: deps.store, webhookSecret: deps.config.webhookSecret, now });
-  app.register(opsRoutes, { store: deps.store, now });
+  app.register(opsRoutes, { store: deps.store, now, opsToken: deps.config.opsToken });
 
   return app;
 }

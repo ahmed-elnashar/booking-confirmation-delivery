@@ -1,6 +1,7 @@
 # Design
 
-One page. The wire format is in [PROTOCOL.md](PROTOCOL.md).
+The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 12 came with
+the extras round after `v1.0`.
 
 ## The two processes
 
@@ -83,7 +84,26 @@ the live state. A failed save changes nothing, and a crash never leaves half a f
 It is never in the POST response, never in the delivery timeline, and never in a log line (the
 request log prints `GET /a2b34` as `/[code]`). `GET /:code` masks the guest contact.
 
+**10. A person can push a delivery, but cannot make a second one.**
+`POST /ops/deliveries/:messageId/resend` only makes a `PENDING` delivery due now, with the same
+compare-and-set as everything else. Same `messageId`, same code, `attempts` and the `stuck` flag
+untouched. So a manual resend is one more retry, and the device drops it if it already has the
+message. Calling it ten times is safe. The list next to it shows no code and a masked guest.
+
+**11. The lookup limit counts wrong guesses, not requests.**
+There are 60 million codes and `GET /:code` is public. An address that asks for 10 unknown codes in
+a minute gets `429` on every lookup until the minute ends, also for a right code, or the scan would
+just go on. A lookup that finds a booking never counts, so a guest with the right code is never
+slowed down. A badly formed code does not count either: it can never hit, and a browser's
+`/favicon.ico` request looks like one.
+
+**12. The books can be checked.**
+`npm run reconcile` reads the store file and checks what must always be true: one delivery per
+booking, unique codes, same code and guest on both, a `DELIVERED` delivery has a time and no lease.
+`npm run chaos` ends with that check plus the devices' side: every delivered message is on its
+guest's device exactly once.
+
 ## What this does not handle
 
-One server process only, no rate limit on `GET /:code`, and every store write is O(n). The README
-lists these under NOT BUILT with what I would do about each.
+One server process only, a lookup limit that is per IP and in memory, and every store write is
+O(n). The README lists these under NOT BUILT with what I would do about each.

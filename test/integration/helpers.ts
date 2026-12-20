@@ -2,14 +2,16 @@ import type { FastifyInstance } from 'fastify';
 import { loadConfig } from '../../src/config';
 import { buildServer } from '../../src/server';
 import { MemoryStore } from '../../src/store/memory-store';
-import type { Store } from '../../src/types';
+import type { Config, Store } from '../../src/types';
 
 export const testConfig = { ...loadConfig({}), store: 'memory' as const };
 
-export function makeApp(options: { store?: Store; generateCode?: () => string; now?: () => number } = {}) {
+export function makeApp(
+  options: { store?: Store; generateCode?: () => string; now?: () => number; config?: Partial<Config> } = {},
+) {
   const store = options.store ?? new MemoryStore();
   const app = buildServer({
-    config: testConfig,
+    config: { ...testConfig, ...options.config },
     store,
     generateCode: options.generateCode,
     now: options.now,
