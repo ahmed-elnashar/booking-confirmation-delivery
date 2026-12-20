@@ -25,7 +25,8 @@ Only active time counts. Breaks between sessions are not in the total.
 | 1 | PR 2 opened, debate review round 1; Lane C2 (three checkpoint changes), Lane D (health, metrics, demo, Docker) and Lane E (guest UI) run in parallel; QA scripts written meanwhile | 2026-12-20 20:11 | 20:18 | 7 |
 | 1 | Review of Lanes C2, D, E; review fix; rebase; review round 2 on PR 2; backend QA dry run; UI evidence with Playwright (two passes) and page fixes; Docker run; README and design page drafted | 2026-12-20 20:18 | 20:37 | 19 |
 | 1 | Waiting for Ahmed's decisions on PR 2 and PR 3 (no work done) | 2026-12-20 20:37 | 20:39 | waiting |
-| 1 | PR 2 merged, PR 3 opened, review and CI | 2026-12-20 20:39 | | |
+| 1 | PR 2 merged, PR 3 opened with two review rounds and one fix, CI green; final backend QA run (QA script fix); README, design page, QA page, defense notes; one new concurrency test | 2026-12-20 20:39 | 20:49 | 10 |
+| 1 | Checkpoint: Ahmed reads PR 3 and the README | 2026-12-20 20:49 | | |
 
 Not timed by `date`: reading the brief and writing the plan before session 1. Ahmed adds that time
 to the total by hand.
