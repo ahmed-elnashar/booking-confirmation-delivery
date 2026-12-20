@@ -149,6 +149,11 @@ no harm.
 | `DELIVERED` | `409` | `{ "error": "already_delivered", "message" }`, nothing changes |
 | Unknown `messageId` | `404` | `{ "error": "not_found", "message" }` |
 
+The change is a compare-and-set on `PENDING`. If the dispatcher claims the delivery or the ack
+arrives in between, the route reads it again and answers by the new state. A `PENDING` delivery
+that is already overdue keeps its place in the line. Unknown paths under `/ops/` get the normal
+`404` without a token check.
+
 ## 2. Server to device: the confirmation message
 
 `POST {GUEST_BASE_URL}/devices/{guest, URL-encoded}/inbox`
