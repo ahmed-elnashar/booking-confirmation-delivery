@@ -25,7 +25,12 @@ export function buildGuestSim(deps: {
   random?: () => number;
   logger?: boolean;
 }): FastifyInstance {
-  const app = Fastify({ logger: deps.logger ?? true });
+  const app = Fastify({
+    logger: deps.logger ?? true,
+    // A guest may be 254 characters, and longer once URL-encoded. The default of 100 would answer 414
+    // on every try, so that guest would never get the confirmation.
+    routerOptions: { maxParamLength: 4096 },
+  });
   const fetchImpl = deps.fetchImpl ?? fetch;
   const random = deps.random ?? Math.random;
   const registry = new DeviceRegistry();

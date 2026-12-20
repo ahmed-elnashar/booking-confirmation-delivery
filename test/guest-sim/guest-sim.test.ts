@@ -66,6 +66,13 @@ describe('guest-sim', () => {
     expect(JSON.parse(calls[0]?.body ?? '{}')).toMatchObject({ messageId: 'm1', ackToken: 'token-m1' });
   });
 
+  it('accepts a message for a 254-character guest that needs URL encoding', async () => {
+    const app = makeApp({ fetchImpl: async () => new Response(null, { status: 204 }) });
+    const guest = `${'a+'.repeat(121)}@example.com`.slice(0, 254);
+    expect((await deliver(app, guest, message())).statusCode).toBe(200);
+    expect((await readDevice(app, guest)).displayed).toBe(1);
+  });
+
   it('dedupes a repeated message and acks it again', async () => {
     const calls: string[] = [];
     const app = makeApp({
