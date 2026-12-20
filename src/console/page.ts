@@ -23,16 +23,16 @@ export const consolePage = `<!doctype html>
       input { font: inherit; padding: 6px 8px; border: 1px solid #9ca3af; border-radius: 6px; }
       button { font: inherit; padding: 6px 12px; border: 1px solid #1d4ed8; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
       button.secondary { background: #fff; color: #1d4ed8; }
-      .grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+      .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr) minmax(0, 4fr); gap: 12px; }
       table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
       th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; overflow-wrap: anywhere; }
       tbody tr { cursor: pointer; }
       tbody tr:hover, tr.selected { background: #eff6ff; }
-      .scroll { max-height: 300px; overflow-y: auto; }
+      .scroll { max-height: 340px; overflow-y: auto; }
       .muted { color: #6b7280; font-size: 0.85rem; }
       .error { color: #b91c1c; }
       .stuck { color: #b91c1c; font-weight: 600; }
-      #log { font-family: ui-monospace, monospace; font-size: 0.78rem; max-height: 300px; overflow-y: auto; white-space: pre-wrap; margin: 0; }
+      #log { font-family: ui-monospace, monospace; font-size: 0.72rem; height: 340px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
       svg text { font-family: system-ui, sans-serif; font-size: 13px; }
       svg rect { fill: #fff; stroke: #6b7280; stroke-width: 1.5; }
       svg line { stroke: #9ca3af; stroke-width: 3; }
@@ -55,7 +55,7 @@ export const consolePage = `<!doctype html>
     <main id="app" hidden>
       <section>
         <h2>Flow <span id="stream" class="muted"></span></h2>
-        <svg id="flow" viewBox="0 0 1200 150" width="100%" role="img" aria-label="Delivery flow">
+        <svg id="flow" viewBox="0 0 1200 135" width="100%" role="img" aria-label="Delivery flow">
           <line id="e0" x1="140" y1="50" x2="210" y2="50" />
           <line id="e1" x1="350" y1="50" x2="420" y2="50" />
           <line id="e2" x1="560" y1="50" x2="630" y2="50" />
@@ -70,8 +70,8 @@ export const consolePage = `<!doctype html>
           <text id="m-pending" x="280" y="105" text-anchor="middle">PENDING -</text>
           <text id="m-inflight" x="490" y="105" text-anchor="middle">IN_FLIGHT -</text>
           <text id="m-stuck" x="490" y="125" text-anchor="middle">stuck -</text>
-          <text id="m-delivered" x="1120" y="105" text-anchor="middle">-</text>
-          <text id="m-time" x="1120" y="125" text-anchor="middle">p50 - / p95 -</text>
+          <text id="m-delivered" x="1190" y="105" text-anchor="end">-</text>
+          <text id="m-time" x="1190" y="125" text-anchor="end">p50 - / p95 -</text>
         </svg>
       </section>
       <section>
@@ -96,13 +96,17 @@ export const consolePage = `<!doctype html>
         </section>
         <section>
           <h2>Detail</h2>
-          <div id="detail" class="muted">Click a delivery.</div>
+          <div class="row">
+            <button id="resend" hidden>Resend</button>
+            <span id="resend-result" class="muted"></span>
+          </div>
+          <div id="detail" class="muted scroll">Click a delivery.</div>
+        </section>
+        <section>
+          <h2>Live log</h2>
+          <pre id="log"></pre>
         </section>
       </div>
-      <section>
-        <h2>Live log</h2>
-        <pre id="log"></pre>
-      </section>
     </main>
     <script>
       'use strict';
@@ -122,6 +126,9 @@ export const consolePage = `<!doctype html>
         if (className) node.setAttribute('class', className);
         return node;
       }
+
+      // Seconds once the number gets long, so the label stays inside the diagram.
+      const ms = (value) => (value >= 10000 ? (value / 1000).toFixed(1) + ' s' : value + ' ms');
 
       function highlight(edge) {
         for (let i = 0; i < 5; i++) $('e' + i).classList.toggle('active', i === edge);
@@ -153,9 +160,9 @@ export const consolePage = `<!doctype html>
           $('m-pending').textContent = 'PENDING ' + m.pending;
           $('m-inflight').textContent = 'IN_FLIGHT ' + m.inFlight;
           $('m-stuck').textContent = 'stuck ' + m.stuck;
-          $('m-delivered').textContent = String(m.delivered);
+          $('m-delivered').textContent = 'DELIVERED ' + m.delivered;
           const t = m.timeToDeliveredMs;
-          $('m-time').textContent = t ? 'p50 ' + t.p50 + ' ms / p95 ' + t.p95 + ' ms' : 'p50 - / p95 -';
+          $('m-time').textContent = t ? 'p50 ' + ms(t.p50) + ' / p95 ' + ms(t.p95) : 'p50 - / p95 -';
           // Without the live log, guess the active edge from which count went up.
           if (last && !streaming) {
             if (m.delivered > last.delivered) highlight(4);
@@ -171,25 +178,62 @@ export const consolePage = `<!doctype html>
         }
       }
 
+      // The table is refreshed every second. A row is made once and then updated in place: if the
+      // rows were rebuilt on each refresh, a click that started on the old row would be lost.
+      const rowById = new Map();
+      let rowOrder = '';
       function renderRows(deliveries) {
-        const rows = deliveries.map((d) => {
-          const tr = el('tr', null, d.messageId === selected ? 'selected' : '');
-          tr.append(el('td', d.reservationId), el('td', d.guest), el('td', d.state), el('td', d.attempts));
-          tr.append(el('td', d.stuck ? 'yes' : '', d.stuck ? 'stuck' : ''));
-          tr.addEventListener('click', () => {
-            selected = d.messageId;
-            showDetail(selected);
+        const ids = deliveries.map((d) => d.messageId);
+        for (const d of deliveries) {
+          let tr = rowById.get(d.messageId);
+          if (!tr) {
+            tr = el('tr');
+            for (let i = 0; i < 5; i++) tr.append(el('td'));
+            tr.addEventListener('click', () => select(d.messageId));
+            rowById.set(d.messageId, tr);
+          }
+          const values = [d.reservationId, d.guest, d.state, d.attempts, d.stuck ? 'yes' : ''];
+          values.forEach((value, i) => {
+            if (tr.children[i].textContent !== String(value)) tr.children[i].textContent = String(value);
           });
-          return tr;
-        });
-        $('rows').replaceChildren(...rows);
+          tr.children[4].setAttribute('class', d.stuck ? 'stuck' : '');
+          tr.setAttribute('class', d.messageId === selected ? 'selected' : '');
+        }
+        for (const id of [...rowById.keys()]) if (!ids.includes(id)) rowById.delete(id);
+        const order = ids.join(' ');
+        if (order !== rowOrder) {
+          rowOrder = order;
+          $('rows').replaceChildren(...ids.map((id) => rowById.get(id)));
+        }
       }
 
+      function select(messageId) {
+        selected = messageId;
+        lastDetail = '';
+        for (const [id, tr] of rowById) tr.setAttribute('class', id === messageId ? 'selected' : '');
+        $('resend-result').textContent = '';
+        showDetail(messageId);
+      }
+
+      // The Resend button is one fixed element for the same reason as the rows above.
+      $('resend').addEventListener('click', async () => {
+        if (!selected) return;
+        const r = await opsFetch('/ops/deliveries/' + encodeURIComponent(selected) + '/resend', { method: 'POST' });
+        const body = await r.json();
+        $('resend-result').textContent =
+          r.status + ' ' + (body.resent === undefined ? body.error : body.resent ? 'sent again now' : 'a send is already open');
+      });
+
+      const SHOWN_ATTEMPTS = 8;
+      let lastDetail = '';
       async function showDetail(messageId) {
         const response = await opsFetch('/ops/deliveries/' + encodeURIComponent(messageId));
         if (!response.ok) return;
-        const d = await response.json();
-        if (selected !== messageId) return;
+        const text = await response.text();
+        // Same answer as last time: leave the panel alone.
+        if (selected !== messageId || text === lastDetail) return;
+        lastDetail = text;
+        const d = JSON.parse(text);
         const dl = el('dl');
         const add = (k, v) => dl.append(el('dt', k), el('dd', v === null || v === undefined ? '-' : v));
         add('Reservation', d.reservationId);
@@ -205,19 +249,17 @@ export const consolePage = `<!doctype html>
         const head = el('tr');
         for (const h of ['#', 'Sent', 'Outcome', 'Status', 'Latency']) head.append(el('th', h));
         table.append(head);
-        for (const h of d.history) {
+        const shown = d.history.slice(-SHOWN_ATTEMPTS);
+        for (const h of shown) {
           const tr = el('tr');
           tr.append(el('td', h.attempt), el('td', h.sentAt), el('td', h.outcome + (h.error ? ': ' + h.error : '')));
           tr.append(el('td', h.httpStatus === null ? '-' : h.httpStatus), el('td', h.latencyMs + ' ms'));
           table.append(tr);
         }
-        const resend = el('button', 'Resend');
-        resend.addEventListener('click', async () => {
-          const r = await opsFetch('/ops/deliveries/' + encodeURIComponent(messageId) + '/resend', { method: 'POST' });
-          const body = await r.json();
-          $('action').textContent = 'Resend: ' + (body.resent === undefined ? body.error : 'resent ' + body.resent);
-        });
-        $('detail').replaceChildren(dl, el('h2', 'Attempts'), table, resend);
+        const earlier = d.history.length - shown.length;
+        const note = el('p', earlier > 0 ? 'Last ' + shown.length + ' attempts. ' + earlier + ' earlier ones are not shown.' : '', 'muted');
+        $('detail').replaceChildren(dl, el('h2', 'Attempts'), table, note);
+        $('resend').hidden = false;
         $('detail').classList.remove('muted');
       }
 

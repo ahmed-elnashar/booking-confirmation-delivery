@@ -84,4 +84,30 @@ describe('teeLogStream', () => {
     expect(events.list().map((e) => e.msg)).toEqual(['hello']);
     expect(JSON.stringify(events.list())).not.toContain('zq7x9');
   });
+
+  it('leaves read-only polling calls out of the live log, with their completed line, but not out of stdout', () => {
+    const events = createEventBuffer();
+    const written: string[] = [];
+    const stream = teeLogStream(events, redactUrl, (line) => written.push(line));
+    const line = (record: object) => `${JSON.stringify({ level: 30, time: 0, ...record })}\n`;
+    stream.write(line({ reqId: 'req-1', req: { method: 'GET', url: '/metrics' }, msg: 'incoming request' }));
+    stream.write(
+      line({ reqId: 'req-2', req: { method: 'GET', url: '/ops/deliveries?all=true' }, msg: 'incoming request' }),
+    );
+    stream.write(
+      line({ reqId: 'req-3', req: { method: 'POST', url: '/ops/deliveries/m1/resend' }, msg: 'incoming request' }),
+    );
+    stream.write(line({ reqId: 'req-4', req: { method: 'GET', url: '/[code]' }, msg: 'incoming request' }));
+    stream.write(line({ reqId: 'req-1', res: { statusCode: 200 }, msg: 'request completed' }));
+    stream.write(line({ reqId: 'req-3', res: { statusCode: 202 }, msg: 'request completed' }));
+    stream.write(line({ reservationId: 'R1', msg: 'send failed, retry scheduled' }));
+
+    expect(written).toHaveLength(7);
+    expect(events.list().map((e) => [e.msg, e.url ?? e.statusCode ?? e.reservationId])).toEqual([
+      ['incoming request', '/ops/deliveries/m1/resend'],
+      ['incoming request', '/[code]'],
+      ['request completed', 202],
+      ['send failed, retry scheduled', 'R1'],
+    ]);
+  });
 });

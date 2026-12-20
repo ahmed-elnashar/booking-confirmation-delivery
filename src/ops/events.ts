@@ -98,16 +98,43 @@ export function toEvent(record: unknown, redact: (url: string) => string): OpsEv
  * Parsing never throws: a line that is not JSON still goes out, it is just not an event.
  */
 export function teeLogStream(events: EventBuffer, redact: (url: string) => string, write: (line: string) => void) {
+  // Request ids of read-only calls that were left out, so their "request completed" line is left out too.
+  const quiet = new Set<string>();
   return {
     write(line: string) {
       write(line);
       try {
-        events.push(toEvent(JSON.parse(line) as unknown, redact));
+        const record = obj(JSON.parse(line) as unknown);
+        const reqId = str(record.reqId);
+        const req = obj(record.req);
+        if (isReadOnlyCall(str(req.method), str(req.url))) {
+          if (reqId !== undefined) {
+            // A request that never completes must not stay here forever.
+            if (quiet.size >= QUIET_LIMIT) quiet.clear();
+            quiet.add(reqId);
+          }
+          return;
+        }
+        if (record.res !== undefined && reqId !== undefined && quiet.delete(reqId)) return;
+        events.push(toEvent(record, redact));
       } catch {
         // Not a JSON line. stdout already has it.
       }
     },
   };
+}
+
+const QUIET_LIMIT = 1000;
+
+/**
+ * The console asks for the counts and the list every second, and a probe asks for /health. Those
+ * lines would push everything that matters out of a buffer of 200. They stay in stdout, they are
+ * only left out of the live log. A call that changes something (a resend, a device switch) is kept.
+ */
+export function isReadOnlyCall(method: string | undefined, url: string | undefined): boolean {
+  if (method !== 'GET' || url === undefined) return false;
+  const path = url.split('?')[0] ?? '';
+  return path === '/metrics' || path === '/health' || path === '/console' || path.startsWith('/ops/');
 }
 
 export const HEARTBEAT_MS = 15_000;
