@@ -83,7 +83,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     now,
   });
   app.register(ackRoutes, { store: deps.store, ackSecret: deps.config.ackSecret, now });
-  app.register(deviceRoutes, { store: deps.store, now });
+  app.register(deviceRoutes, { store: deps.store, webhookSecret: deps.config.webhookSecret, now });
 
   return app;
 }

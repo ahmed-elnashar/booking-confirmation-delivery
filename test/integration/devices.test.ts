@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import { signBody } from '../../src/shared/signing';
 import { MemoryStore } from '../../src/store/memory-store';
 import { addDelivery } from '../unit/delivery-fixtures';
-import { makeApp } from './helpers';
+import { makeApp, postBooking, testConfig } from './helpers';
 
 const NOW = Date.parse('2026-12-20T17:00:00.000Z');
 const LATER = NOW + 60_000;
@@ -19,8 +20,19 @@ async function setup() {
   return { app, store };
 }
 
-const online = (app: FastifyInstance, guest: string) =>
-  app.inject({ method: 'POST', url: `/devices/${encodeURIComponent(guest)}/online` });
+const bodyFor = (guest: string) => JSON.stringify({ guest, sentAt: new Date(NOW).toISOString() });
+
+/** The call as the device makes it. Every part can be overridden to break it. */
+const online = (app: FastifyInstance, guest: string, options: { body?: string; signature?: string | null } = {}) => {
+  const body = options.body ?? bodyFor(guest);
+  const signature = options.signature === undefined ? signBody(testConfig.webhookSecret, body) : options.signature;
+  return app.inject({
+    method: 'POST',
+    url: `/devices/${encodeURIComponent(guest)}/online`,
+    headers: { 'content-type': 'application/json', ...(signature !== null ? { 'x-signature': signature } : {}) },
+    payload: body,
+  });
+};
 
 describe('POST /devices/:guest/online', () => {
   it('makes every PENDING delivery of that guest due now, and leaves everything else alone', async () => {
@@ -50,6 +62,24 @@ describe('POST /devices/:guest/online', () => {
     expect(byId.get('msg-6')).toMatchObject({ nextAttemptAt: NOW - 10 });
   });
 
+  it('writes nothing for deliveries that are already due, so a repeated call costs no store write', async () => {
+    const { app, store } = await setup();
+    await addDelivery(store, 1, { guest: 'ana@example.com', nextAttemptAt: NOW - 10 });
+    await addDelivery(store, 2, { guest: 'ana@example.com', nextAttemptAt: LATER });
+    const updated: string[] = [];
+    const update = store.updateDelivery.bind(store);
+    store.updateDelivery = (messageId, expect, patch) => {
+      updated.push(messageId);
+      return update(messageId, expect, patch);
+    };
+
+    expect((await online(app, 'ana@example.com')).statusCode).toBe(204);
+    expect((await online(app, 'ana@example.com')).statusCode).toBe(204);
+
+    // Only the delivery that was waiting, and only on the first call.
+    expect(updated).toEqual(['msg-2']);
+  });
+
   it('an unknown guest still gives 204', async () => {
     const { app } = await setup();
     expect((await online(app, 'nobody@example.com')).statusCode).toBe(204);
@@ -65,5 +95,49 @@ describe('POST /devices/:guest/online', () => {
 
     expect(res.statusCode).toBe(204);
     expect((await store.getDelivery('msg-1'))!.nextAttemptAt).toBe(NOW);
+  });
+
+  it.each([
+    ['the signature is missing', { signature: null }],
+    [
+      'the signature is made with another secret',
+      { signature: signBody('not-the-secret', bodyFor('ana@example.com')) },
+    ],
+    [
+      'the body was changed after signing',
+      {
+        body: JSON.stringify({ guest: 'ana@example.com', sentAt: '2027-01-01T00:00:00.000Z' }),
+        signature: signBody(testConfig.webhookSecret, bodyFor('ana@example.com')),
+      },
+    ],
+    // A real call of bob, replayed against ana's path.
+    [
+      'the signed guest is another guest',
+      { body: bodyFor('bob@example.com'), signature: signBody(testConfig.webhookSecret, bodyFor('bob@example.com')) },
+    ],
+    ['the signed body is not JSON', { body: 'not json', signature: signBody(testConfig.webhookSecret, 'not json') }],
+  ])('401 and nothing changes when %s', async (_name, options) => {
+    const { app, store } = await setup();
+    await addDelivery(store, 1, { guest: 'ana@example.com', nextAttemptAt: LATER });
+    const before = await store.listDeliveries();
+
+    const res = await online(app, 'ana@example.com', options);
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'invalid_signature' });
+    expect(await store.listDeliveries()).toEqual(before);
+  });
+
+  it('the raw-body parser stays inside this route: POST /bookings still parses JSON', async () => {
+    const { app } = await setup();
+    const res = await postBooking(app, { reservationId: 'R1', guest: 'ana@example.com' });
+    expect(res.statusCode).toBe(202);
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/bookings',
+      headers: { 'content-type': 'application/json' },
+      payload: '{ not json',
+    });
+    expect(bad.statusCode).toBe(400);
   });
 });

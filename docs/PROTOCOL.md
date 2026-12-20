@@ -7,6 +7,10 @@ Two processes talk over HTTP with JSON bodies:
 
 Nothing leaves the machine. The types behind this document are in `src/types.ts`.
 
+Every call from a device to the server is authenticated with an HMAC. `POST /acks` carries the ack
+token, which only the server can make and only a receiver of the message has.
+`POST /devices/:guest/online` carries a signature made with the shared webhook secret.
+
 ## 1. Server API
 
 ### POST /bookings
@@ -78,10 +82,21 @@ A late ack (the retry timer already fired) is accepted like any other.
 ### POST /devices/:guest/online
 
 Called by the device when it comes back online. Every PENDING delivery of that guest becomes due
-now, so it does not wait for the rest of its backoff. Always `204`.
+now, so it does not wait for the rest of its backoff.
 
-This call is not signed. The worst a stranger can do with it is cause an early retry, and the device
-drops repeats, so the guest sees nothing extra.
+Request: `{ "guest": "ana@example.com", "sentAt": "2026-12-20T17:00:00.000Z" }`
+
+Headers: `Content-Type: application/json`, `X-Signature: sha256=<hex HMAC-SHA256 of the raw body, key WEBHOOK_SECRET>`,
+the same signing as the confirmation message in section 2.
+
+| Case | Status |
+|---|---|
+| Signature is right and `guest` in the body equals `:guest` | `204`, also for an unknown guest |
+| Signature missing or wrong, body is not JSON, or `guest` is not `:guest` | `401` `{ "error": "invalid_signature" }`, nothing changes |
+
+The guest check stops one guest's signed call from being replayed for another guest. A replayed call
+for the same guest only causes an early retry, and the device drops repeats, so the guest sees
+nothing extra.
 
 ### GET /health and GET /metrics
 
@@ -130,6 +145,21 @@ PENDING --late ack--> DELIVERED
 - The server never gives up. After `ALERT_AFTER_ATTEMPTS` sends the delivery is flagged `stuck`
   and a warning is logged, and the retries go on.
 
+### Shutdown
+
+On `SIGINT` or `SIGTERM` the server stops in this order, so acks for the last sends still land:
+
+1. Stop the dispatcher: no new claims. Wait for the open sends to end.
+2. Keep the HTTP server open until no delivery is `IN_FLIGHT` any more. This is the window in which
+   the acks for the last sends arrive.
+3. Close the HTTP server, then close the store.
+
+Steps 1 and 2 share one budget, `SHUTDOWN_GRACE_MS` (default 3000). When it runs out the server goes
+on to step 3. A second signal during a shutdown does not start another one.
+
+If the process is killed, or the grace time runs out, nothing is lost. The delivery is still in the
+store, the next start sends it again, and the device drops the repeat.
+
 ## 4. Device (guest-sim) behaviour
 
 When a message arrives at `POST /devices/:guest/inbox`:
@@ -159,8 +189,8 @@ messages. The guest "sees" a confirmation exactly once when `displayed` counts i
 - `GET /devices`: `200` `{ "devices": [ DeviceView ] }`
 - `GET /devices/:guest`: `200` DeviceView. A device that was never seen is created in mode `online`.
 - `PUT /devices/:guest/mode`: body `{ "mode", "dropRate"?, "slowAckMs"? }`, `200` DeviceView, `400` on
-  a bad mode. When the mode changes from `offline` to anything else, the device calls the server's
-  `POST /devices/:guest/online` (best effort, errors are ignored).
+  a bad mode. When the mode changes from `offline` to anything else, the device makes the signed call
+  `POST /devices/:guest/online` to the server (best effort, errors are ignored).
 
 DeviceView:
 
