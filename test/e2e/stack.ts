@@ -117,7 +117,8 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     return { app, store, dispatcher, url };
   }
 
-  // Same order as src/main.ts on shutdown.
+  // A quick stop for tests, not the graceful order of src/shutdown.ts: a restart test does not need
+  // to wait for acks, nothing is lost either way.
   async function stopServerSide(side: ServerSide): Promise<void> {
     await side.app.close();
     await side.dispatcher.stop();

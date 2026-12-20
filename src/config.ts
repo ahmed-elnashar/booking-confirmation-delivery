@@ -27,6 +27,7 @@ export function loadConfig(env: Env = process.env): Config {
     alertAfterAttempts: readNumber(env, 'ALERT_AFTER_ATTEMPTS', 10, { integer: true, min: 1 }),
     // 0 would mean nothing is ever sent.
     claimBatch: readNumber(env, 'CLAIM_BATCH', 50, { integer: true, min: 1 }),
+    shutdownGraceMs: readNumber(env, 'SHUTDOWN_GRACE_MS', 3000),
   };
 
   // A send that can outlive the ack wait would let a retry start while the first send is still open.

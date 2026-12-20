@@ -144,4 +144,9 @@ export interface Config {
   alertAfterAttempts: number;
   /** CLAIM_BATCH, default 50. Most deliveries claimed in one tick. */
   claimBatch: number;
+  /**
+   * SHUTDOWN_GRACE_MS, default 3000. One budget for the whole shutdown: waiting for the open sends,
+   * then for the acks of the last sends. When it runs out the server closes anyway.
+   */
+  shutdownGraceMs: number;
 }

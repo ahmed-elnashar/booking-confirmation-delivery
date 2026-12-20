@@ -18,6 +18,7 @@ describe('loadConfig', () => {
       backoffCapMs: 30000,
       alertAfterAttempts: 10,
       claimBatch: 50,
+      shutdownGraceMs: 3000,
     });
   });
 
@@ -37,6 +38,7 @@ describe('loadConfig', () => {
       BACKOFF_CAP_MS: '9000',
       ALERT_AFTER_ATTEMPTS: '3',
       CLAIM_BATCH: '5',
+      SHUTDOWN_GRACE_MS: '0',
     });
     expect(config).toEqual({
       port: 8080,
@@ -53,6 +55,7 @@ describe('loadConfig', () => {
       backoffCapMs: 9000,
       alertAfterAttempts: 3,
       claimBatch: 5,
+      shutdownGraceMs: 0,
     });
   });
 
@@ -73,6 +76,7 @@ describe('loadConfig', () => {
     ['TICK_MS', '0'],
     ['CLAIM_BATCH', '0'],
     ['ALERT_AFTER_ATTEMPTS', '0'],
+    ['SHUTDOWN_GRACE_MS', '-1'],
   ])('config: a bad number throws and names the variable (%s=%s)', (name, value) => {
     expect(() => loadConfig({ [name]: value })).toThrow(name);
   });
