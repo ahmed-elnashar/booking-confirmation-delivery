@@ -11,7 +11,7 @@ You need Node 22 or newer. Nothing else: no database, no external service.
 
 ```bash
 npm ci
-npm test         # 231 tests, about 10 seconds
+npm test         # 293 tests, about 10 seconds
 npm run demo     # the whole story in one terminal, about 10 seconds
 ```
 
@@ -61,6 +61,26 @@ device, its inbox, and buttons for the modes (`online`, `offline`, `flaky`, `los
 
 With Docker instead: `docker compose up --build`, same ports.
 
+For a person on call there are two more routes. They are off until the server gets a token:
+
+```bash
+OPS_TOKEN=dev-ops-token npm start
+
+# What is not delivered yet (add ?stuck=true for only the stuck ones). No code, masked guest.
+curl -H 'x-ops-token: dev-ops-token' http://localhost:3000/ops/deliveries
+
+# Send one of them again now, without waiting for the backoff. Same message, safe to repeat.
+curl -X POST -H 'x-ops-token: dev-ops-token' \
+  http://localhost:3000/ops/deliveries/<messageId>/resend
+```
+
+Two more commands, for numbers and for the books:
+
+```bash
+npm run chaos        # 100 bookings on a healthy network, then 500 under chaos, with p50 and p95
+npm run reconcile    # checks ./data/store.json: one delivery per booking, unique codes, no orphans
+```
+
 Other endpoints: `GET /health`, `GET /metrics`. Every setting is an env variable with a default, see
 [`src/config.ts`](src/config.ts). The defaults are short on purpose (an ack is awaited for 3 seconds,
 the wait between retries is capped at 30 seconds) so a demo does not take minutes.
@@ -103,7 +123,11 @@ reading.
     `413`, `415`, `503`). The booking API adds a `message` for a person to read.
 12. **A phone that is off answers `503` before anything else,** also before the signature check.
     This simulates a device that cannot be reached. It is not an auth decision.
-13. **Demo timings are short on purpose.** In production the ack timeout and the backoff cap would
+13. **The ops routes are off until `OPS_TOKEN` is set.** `/health` and `/metrics` are open: they
+    hold counts only, no code and no guest.
+14. **A manual resend is the same message again,** with the same `messageId`. It never makes a
+    second confirmation, so the device drops it if it already has it.
+15. **Demo timings are short on purpose.** In production the ack timeout and the backoff cap would
     be minutes, not seconds. They are env variables.
 
 ## NOT BUILT
@@ -111,7 +135,8 @@ reading.
 | Not built | Why, and what I would do |
 |---|---|
 | A real database, more than one server instance | The brief says no database. Two processes on one file would overwrite each other. In production: Postgres with a unique index on the code and on the reservation, and `SELECT ... FOR UPDATE SKIP LOCKED` (or a queue) so several workers can claim deliveries. |
-| Rate limit on `GET /:code` | There are about 60 million codes and no limit, so codes can be scanned. I would add a per-IP limit and a longer code. |
+| A stronger guard on `GET /:code` | There are about 60 million codes. A limit on failed lookups is built (10 unknown codes per IP per minute, then `429`), but it is per IP only. So guests who share one building Wi-Fi can be locked out for 60 seconds by one scanner on that network, and a scanner with many addresses is not stopped. In production I would also limit per code prefix or per device, make the code longer, and keep the counters in a shared store. Behind a reverse proxy the server must be told to trust the proxy's forwarded address, or every guest shares one counter. |
+| Accounts for the ops routes | `/ops/*` is guarded by one shared token (`OPS_TOKEN`). No users, no roles, no audit trail beyond one log line per manual resend. |
 | Auth on `POST /bookings` | The brief does not ask for it. A real booking system would call this with a service key. |
 | A real channel (email, SMS, push) | The brief says to simulate it. The sender is one small file (`src/delivery/channel.ts`), a real provider would replace it. |
 | A second channel when a guest stays unreachable | The server retries forever on one channel. After the `stuck` flag I would fall back to SMS or email, or page a person. |
@@ -125,40 +150,75 @@ reading.
 
 ## AI LOG
 
-AI wrote almost all of the code. My part was the design before any code, a decision on every place
-where the build left my plan, and the review. The full log, written while working, is
-[AI_LOG.md](AI_LOG.md). This is the short version.
+AI wrote almost all of the code. An AI session drafted the design plan from the brief and my
+workflow. I reviewed it and made the decisions at each checkpoint. The full log, written while
+working, is [AI_LOG.md](AI_LOG.md). This is the short version.
 
 **How I set it up**
 
 | Role | Tool | What it did |
 |---|---|---|
+| Planner | An AI session, before the first work session | Drafted the design plan from the brief and my workflow: stack, design, phases, the must-pass tests. |
 | Orchestrator | Claude Code (Claude Fable 5.2) | Wrote the shared types and the protocol document first, then one written brief per task. Reviewed every diff, ran the checks itself, committed. |
-| Implementers | Claude Code with Claude Opus 5.5 (bookings and store, delivery engine, health, metrics, demo), Claude Sonnet 5.5 (device page), Codex CLI (device simulator) | One bounded task each, in a separate session that sees only the brief. They never commit. |
-| Reviewers | Claude Opus 5.5 and Codex, as a debate | One model looks for problems, the other argues against them and adds its own, the first makes the final call. Posted on every pull request, twice. |
+| Implementers | Claude Code with Claude Opus 5.5 (bookings and store, delivery engine, health, metrics, demo, and the three extras of round 2), Claude Sonnet 5.5 (device page), Codex CLI (device simulator) | One bounded task each, in a separate session that sees only the brief. They never commit. |
+| Reviewers | Claude Opus 5.5 and Codex, as a debate | One model looks for problems, the other argues against them and adds its own, the first makes the final call. Posted on every pull request. |
 | UI tester | Claude Sonnet 5.5 driving Playwright | Opened the device page in a real browser, recorded the walk-through. |
 
 The two implementers that built the two sides of the wire (server and device) never saw each
 other's code. They both worked from `docs/PROTOCOL.md`. The first end to end run passed, which told
 me the contract was good enough.
 
-**Where I overruled the AI**
+**Where I changed the AI plan**
 
-- It compared guests exactly, so `Ana@x.com` against `ana@x.com` was "another guest" and got a
-  `409`. I changed it to ignore case, for names too.
-- It turned every client error into a `400`. I kept one error shape but the real status.
-- On shutdown it closed the HTTP server first and called a lost ack "safe, because it is sent
-  again". I turned the order around: stop sending, wait a short time for the last acks, then close.
-- It left the "device is online" call unsigned, with the reason that it can only cause an early
-  retry. Now it is signed like every other call from the device.
-- It argued that the atomic claim in the store makes an overlap guard on the tick useless. True for
-  correctness. I added the guard anyway: a skipped tick is cheaper than a useless one.
+At each checkpoint I got the diff and the list of places where the build had left the plan, and I
+decided each one.
+
+Checkpoint 1, the core (bookings API, store, device simulator):
+
+- Changed: guests were compared exactly, so `Ana@x.com` against `ana@x.com` was "another guest" and
+  got a `409`. Now the compare ignores case, for names too.
+- Changed: every client error had become a `400`. I kept one error shape but the real status
+  (`400`, `413`, `415`).
+- Kept, against the plan: the plan did not say how the device gets the ack token. The build put it
+  inside the message, made with a second secret that only the server has.
+- Kept, against the plan: the plan showed the whole delivery record in the timeline, code included.
+  That gives the code to the booking caller with one extra call. The timeline has no code.
+- Kept: the code is hidden in the request log, a write works on a copy and is swapped in only after
+  the file is saved, and a phone that is off answers `503` before the signature check.
+
+Checkpoint 2, the delivery engine:
+
+- Changed: on shutdown the build closed the HTTP server first and called a lost ack "safe, because
+  it is sent again". I turned the order around: stop sending, wait a short time for the last acks,
+  then close.
+- Changed: the "device is online" call was unsigned, with the reason that it can only cause an
+  early retry. Now it is signed like every other call from the device.
+- Changed: the build argued that the atomic claim in the store makes an overlap guard on the tick
+  useless. True for correctness. I added the guard anyway: a skipped tick is cheaper than a useless
+  one.
+- Kept: the order of checks on an ack (`400`, `401`, `404`), and no special code for a restart.
+
+Checkpoint 3, review findings and the documents:
+
+- Decided: the one open review finding (the "device is back online" shortcut can miss a delivery
+  whose send is still open) is written under NOT BUILT, not fixed.
+- Decided: I had not sent questions to Pentice, so "never twice" and the public `GET /:code` are
+  stated as my own assumptions.
+
+Checkpoint 4, the extras round:
+
+- Chosen: the ops view with a manual resend, the limit on failed lookups, the chaos run with
+  numbers, the reconciliation check. Skipped: two smaller ones.
+- Decided: the ops routes need a token, and the lookup limit counts misses only.
+- Kept: the build's change that a badly formed code does not count as a miss (a browser's
+  `/favicon.ico` request would have locked a guest out).
+- Added to NOT BUILT: the limit is per IP, so guests on one shared Wi-Fi can lock each other out.
 
 **Where the AI was wrong and nobody had asked**
 
 - The device view returned the ack token of every message, because the simulator copied the whole
-  incoming message into its inbox. No reviewer and no test caught it. I saw it in the output of the
-  first real demo run. The test now lists the exact fields.
+  incoming message into its inbox. No reviewer and no test caught it. It showed up in the output of
+  the first real demo run. The test now lists the exact fields.
 - The request log printed the URL, and the URL of `GET /:code` is the code. One implementer caught
   that and hid it. Then three review rounds found three more ways around the same 10-line function
   (a trailing slash, a percent-encoded code, an absolute URL). The idea was right from the start,
@@ -170,36 +230,30 @@ me the contract was good enough.
   hidden.
 - The review tool itself crashed once: one model used a category name the tool does not know, and
   nothing was posted. The findings were still in its cache. Two of them were real bugs.
-
-**Where the AI was right against my plan**
-
-- My plan did not say how the device gets the ack token. The protocol now carries it inside the
-  message, made with a second secret that only the server has.
-- My plan showed the whole delivery record in the timeline, code included. That gives the code to
-  the booking caller with one extra call. The timeline now has no code.
+- A QA script written by the AI had a quoting mistake that made the chaos scenario pass by luck in
+  one run and fail in the next. The server was right both times.
 
 **What I do not trust it with**
 
 "All tests pass." The implementer sessions run in a sandbox that cannot open a port, so they could
 not run their own end to end tests, and they said so. Every check was run again outside the sandbox
-before a commit, and the 11 QA scenarios run against real processes with curl.
-
-Cost of the Claude implementer sessions: about USD 9 for 33 minutes of machine time.
+before a commit, and the QA scenarios run against real processes with curl.
 
 ## TIME SPENT
 
-About 3 hours and 6 minutes in total, inside the 4-hour box.
+About 2 hours and 19 minutes in total, inside the 4-hour box.
 
 | When | Start | End | Minutes |
 |---|---|---|---|
-| Before session 1: reading the brief, writing the design plan | 2026-12-20 17:43 | 18:52 | about 70 |
-| Session 1: everything in this repository | 2026-12-20 19:04 | 21:02 | 116 |
-| Total | | | about 186 |
+| Before session 1: reading the brief | | | about 5 |
+| Session 1: the core, the delivery engine, the first extras, the documents, tag `v1.0` | 2026-12-20 19:04 | 21:02 | 116 |
+| Session 2: the extras round (ops routes, lookup limit, chaos run, reconciliation) | 2026-12-20 21:10 | 21:28 | 18 |
+| Total | | | about 139 |
 
 The session times come from `date` on my machine, logged as I went in [TIME_LOG.md](TIME_LOG.md).
-The time before session 1 comes from the timestamps of the email and of my plan file. A 2-minute
-wait with no work (20:37 to 20:39) is left out of session 1. The merge of the last pull request and
-the tag `v1.0` came right after 21:02 and are not counted.
+The design plan was drafted by an AI session while I was away, so it is not in my time. A 2-minute
+wait with no work (20:37 to 20:39) is left out of session 1. The last merge and the tag came right
+after the end of each session and are not counted.
 
 What the 116 minutes of session 1 went into:
 
@@ -217,20 +271,47 @@ What the 116 minutes of session 1 went into:
 | My read of PR 3, then PR 3 merged, PR 4 opened and reviewed | 6 |
 | My read of the README, the design page, the QA page and my defense notes. Meanwhile a fresh clone from GitHub ran HOW TO RUN | 7 |
 
+What the 18 minutes of session 2 went into:
+
+| What | Minutes |
+|---|---|
+| Contract for the four extras (settings, wiring, protocol), three briefs | 3 |
+| Three AI sessions build in parallel. Meanwhile: two new QA scenarios, review of each diff, three fixes, real chaos runs, all 13 scenarios | 14 |
+| Documents: README, design page, QA page with the chaos numbers, logs | 1 |
+
 One thing to read this number honestly: several AI sessions worked at the same time, and reviews
 ran in the background while I read diffs. So this is my wall-clock time, not the sum of what the
 machines did.
 
 ## DESIGN
 
-[docs/DESIGN.md](docs/DESIGN.md): one page, two diagrams, nine decisions with the reason for each.
+[docs/DESIGN.md](docs/DESIGN.md): two diagrams, twelve decisions with the reason for each.
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md): every endpoint, the message format, the states, how the
 simulated device behaves.
 
 ## QA
 
-[docs/QA.md](docs/QA.md): 11 backend scenarios run against real processes with curl (happy path,
-offline, lost ack, slow ack, duplicate ack, idempotent POST, concurrent POST, bad input, bad
-signature, restart with `kill -9`, chaos with 50 bookings), plus a recorded walk through the device
-page in a real browser.
+[docs/QA.md](docs/QA.md) has the detail. In short:
+
+- 293 automated tests, also run in CI on every pull request.
+- 13 scenarios against real processes with curl: happy path, offline, lost ack, slow ack, duplicate
+  ack, idempotent POST, concurrent POST, bad input, bad signature, restart with `kill -9`, chaos
+  with 50 bookings, the ops view with manual resend, the lookup limit. 13 of 13 pass.
+- A recorded walk through the device page in a real browser.
+- One chaos run with numbers (`npm run chaos`, one laptop, real file store):
+
+| | Healthy network, 100 bookings | Chaos, 500 bookings |
+|---|---|---|
+| Delivered | 100% | 100% |
+| Time to delivered, p50 | 500 ms | 1,730 ms |
+| Time to delivered, p95 | 652 ms | 6,308 ms |
+| Attempts per delivery, p95 | 1 | 5 |
+| Messages received by devices | 100 | 703 |
+| Confirmations shown to guests | 100 | 500 |
+| Reconciliation problems | 0 | 0 |
+
+The chaos column mostly measures how long the script kept phones off, not the speed of the server.
+The healthy column is slower than it should be: half a second at the median is the file store
+rewriting the whole file on every state change. That is the price of "no database", with a number
+on it.
