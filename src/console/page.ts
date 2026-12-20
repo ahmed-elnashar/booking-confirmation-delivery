@@ -28,11 +28,12 @@ export const consolePage = `<!doctype html>
       th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #e5e7eb; overflow-wrap: anywhere; }
       tbody tr { cursor: pointer; }
       tbody tr:hover, tr.selected { background: #eff6ff; }
-      .scroll { max-height: 340px; overflow-y: auto; }
+      .scroll { max-height: 290px; overflow-y: auto; }
+      #detail { max-height: 250px; }
       .muted { color: #6b7280; font-size: 0.85rem; }
       .error { color: #b91c1c; }
       .stuck { color: #b91c1c; font-weight: 600; }
-      #log { font-family: ui-monospace, monospace; font-size: 0.72rem; height: 340px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+      #log { font-family: ui-monospace, monospace; font-size: 0.72rem; height: 290px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
       svg text { font-family: system-ui, sans-serif; font-size: 13px; }
       svg rect { fill: #fff; stroke: #6b7280; stroke-width: 1.5; }
       svg line { stroke: #9ca3af; stroke-width: 3; }
