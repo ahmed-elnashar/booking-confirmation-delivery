@@ -9,7 +9,9 @@ Only active time counts. Breaks between sessions are not in the total.
 
 | Session | Start | End | Minutes |
 |---|---|---|---|
-| 1 | 2026-12-20 19:04 | | |
+| Before 1 | 2026-12-20 17:43 | 18:52 | about 70 |
+| 1 | 2026-12-20 19:04 | 21:02 | 116 |
+| Total | | | about 186 |
 
 ## Phases inside the sessions
 
@@ -25,7 +27,13 @@ Only active time counts. Breaks between sessions are not in the total.
 | 1 | PR 2 opened, debate review round 1; Lane C2 (three checkpoint changes), Lane D (health, metrics, demo, Docker) and Lane E (guest UI) run in parallel; QA scripts written meanwhile | 2026-12-20 20:11 | 20:18 | 7 |
 | 1 | Review of Lanes C2, D, E; review fix; rebase; review round 2 on PR 2; backend QA dry run; UI evidence with Playwright (two passes) and page fixes; Docker run; README and design page drafted | 2026-12-20 20:18 | 20:37 | 19 |
 | 1 | Waiting for Ahmed's decisions on PR 2 and PR 3 (no work done) | 2026-12-20 20:37 | 20:39 | waiting |
-| 1 | PR 2 merged, PR 3 opened, review and CI | 2026-12-20 20:39 | | |
+| 1 | PR 2 merged, PR 3 opened with two review rounds and one fix, CI green; final backend QA run (QA script fix); README, design page, QA page, defense notes; one new concurrency test | 2026-12-20 20:39 | 20:49 | 10 |
+| 1 | Checkpoint: Ahmed reads PR 3 and the README; meanwhile a fresh clone test of HOW TO RUN | 2026-12-20 20:49 | 20:52 | 3 |
+| 1 | PR 3 merged, PR 4 (docs) opened, review (no findings), CI green | 2026-12-20 20:52 | 20:55 | 3 |
+| 1 | Checkpoint: Ahmed reads the README, the design page, the QA page and the defense notes; meanwhile a fresh clone from GitHub runs HOW TO RUN | 2026-12-20 20:55 | 21:02 | 7 |
 
-Not timed by `date`: reading the brief and writing the plan before session 1. Ahmed adds that time
-to the total by hand.
+Before session 1: reading the brief and writing the plan, 17:43 to 18:52, about 70 minutes. These
+two times come from the timestamps of the email and of the plan file, not from `date`.
+
+The 2-minute wait (20:37 to 20:39) is not in the 116 minutes. The merge of PR 4 and the tag `v1.0`
+came right after 21:02 and are not counted.

@@ -203,6 +203,31 @@ describe('POST /bookings', () => {
         await cleanup();
       }
     });
+
+    it('10 concurrent POSTs that all draw the same code first: one keeps it, the others get a new one', async () => {
+      const { store, cleanup } = await makeStore();
+      try {
+        // The first 10 draws are the same code, so every request starts with a taken or about to
+        // be taken code. "Is it free?" then "insert" as two steps in the route would let several in.
+        let draws = 0;
+        const generate = () => (++draws <= 10 ? 'aaaaa' : `b${String(draws).padStart(4, '0')}`);
+        const { app: server } = app({ store, generateCode: generate });
+        const responses = await Promise.all(
+          Array.from({ length: 10 }, (_, i) =>
+            postBooking(server, { reservationId: `R${i}`, guest: `g${i}@example.com` }),
+          ),
+        );
+        for (const res of responses) expect(res.statusCode).toBe(202);
+        const usedCodes = (await store.listDeliveries()).map((d) => d.confirmationCode);
+        expect(usedCodes).toHaveLength(10);
+        expect(new Set(usedCodes).size).toBe(10);
+        expect(usedCodes.filter((code) => code === 'aaaaa')).toHaveLength(1);
+        expect(draws).toBeGreaterThan(10);
+        await store.close();
+      } finally {
+        await cleanup();
+      }
+    });
   });
 
   describe('bad input gives 400 invalid_request', () => {
