@@ -89,7 +89,9 @@ export const opsDeliveryRoutes: FastifyPluginAsync<OpsDeliveryRoutesOptions> = a
   app,
   { store, now, opsToken, guestBaseUrl, fetchImpl, events },
 ) => {
-  const deviceUrl = (guest: string) => `${guestBaseUrl}/devices/${encodeURIComponent(guest)}`;
+  // loadConfig already strips a trailing slash, but a config built in code (as in the tests) may not.
+  const baseUrl = guestBaseUrl.replace(/\/+$/, '');
+  const deviceUrl = (guest: string) => `${baseUrl}/devices/${encodeURIComponent(guest)}`;
 
   /** What the guest's device says about one message. Null when the simulator cannot be reached. */
   async function deviceFor(d: Delivery) {

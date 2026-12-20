@@ -8,6 +8,7 @@ import { buildGuestSim } from '../guest-sim/app';
 import type { GuestSimConfig } from '../guest-sim/config';
 import type { DeviceView } from '../guest-sim/devices';
 import { loadConfig } from '../src/config';
+import { randomSecretsEnv } from '../src/shared/secrets';
 import { createDispatcher } from '../src/delivery/dispatcher';
 import { buildServer } from '../src/server';
 import { MemoryStore } from '../src/store';
@@ -51,7 +52,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function runDemo(print: (line: string) => void = console.log): Promise<boolean> {
   // The sim starts first and learns the server's address once the server listens. It reads it on
   // every call, so changing the field later is enough.
-  const baseConfig: Config = { ...loadConfig({}), ...DEMO_TIMINGS, store: 'memory' };
+  // Fresh random secrets for this run only, shared by the server and the sim below.
+  const baseConfig: Config = { ...loadConfig(randomSecretsEnv()), ...DEMO_TIMINGS, store: 'memory' };
   const simConfig: GuestSimConfig = {
     port: 0,
     serverBaseUrl: 'http://127.0.0.1:1',

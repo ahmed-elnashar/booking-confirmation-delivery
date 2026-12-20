@@ -209,6 +209,13 @@ describe('POST /ops/devices/mode', () => {
     const { server } = app();
     expect((await post(server, { guest: 'ana@example.com', mode: 'flaky' })).statusCode).toBe(400);
   });
+
+  it('calls the simulator without a double slash when GUEST_BASE_URL ends in a slash', async () => {
+    const fake = fakeFetch(() => json({ guest: 'ana@example.com', mode: 'offline', inbox: [] }));
+    const { server } = app({ fetchImpl: fake.impl, config: { guestBaseUrl: `${GUEST_URL}/` } });
+    expect((await post(server, { guest: 'ana@example.com', mode: 'offline' })).statusCode).toBe(200);
+    expect(fake.calls.map((call) => call.url)).toEqual([`${GUEST_URL}/devices/ana%40example.com/mode`]);
+  });
 });
 
 describe('GET /ops/events', () => {

@@ -3,8 +3,9 @@ import { loadConfig } from '../../src/config';
 import { buildServer } from '../../src/server';
 import { MemoryStore } from '../../src/store/memory-store';
 import type { Config, Store } from '../../src/types';
+import { TEST_SECRETS } from '../secrets';
 
-export const testConfig = { ...loadConfig({}), store: 'memory' as const };
+export const testConfig = { ...loadConfig(TEST_SECRETS), store: 'memory' as const };
 
 export function makeApp(
   options: { store?: Store; generateCode?: () => string; now?: () => number; config?: Partial<Config> } = {},

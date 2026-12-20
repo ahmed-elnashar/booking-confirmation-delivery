@@ -128,7 +128,10 @@ describe('guest-sim', () => {
   it('rejects offline messages before signature verification', async () => {
     const app = makeApp();
     await app.inject({ method: 'PUT', url: '/devices/ana/mode', payload: { mode: 'offline' } });
-    expect((await deliver(app, 'ana', message())).statusCode).toBe(503);
+    // A bad signature: an online device would answer 401, so 503 proves the offline check runs first.
+    const body = message();
+    const response = await deliver(app, 'ana', body, JSON.stringify(body), signBody('wrong-secret', 'x'));
+    expect(response.statusCode).toBe(503);
     expect((await readDevice(app, 'ana')).received).toBe(0);
   });
 
@@ -248,18 +251,23 @@ describe('guest-sim', () => {
   });
 
   it('reads a blank or padded WEBHOOK_SECRET the same way the server does', () => {
-    for (const value of ['', '   ', ' shared ']) {
-      const env = { WEBHOOK_SECRET: value };
-      expect(loadGuestSimConfig(env).webhookSecret).toBe(loadConfig(env).webhookSecret);
+    const serverSecrets = { ACK_SECRET: 'a', OPS_TOKEN: 't' };
+    expect(loadGuestSimConfig({ WEBHOOK_SECRET: ' shared ' }).webhookSecret).toBe(
+      loadConfig({ ...serverSecrets, WEBHOOK_SECRET: ' shared ' }).webhookSecret,
+    );
+    // A blank one counts as missing in both, so both refuse to start.
+    for (const value of ['', '   ']) {
+      expect(() => loadGuestSimConfig({ WEBHOOK_SECRET: value })).toThrow('WEBHOOK_SECRET');
+      expect(() => loadConfig({ ...serverSecrets, WEBHOOK_SECRET: value })).toThrow('WEBHOOK_SECRET');
     }
-    expect(loadGuestSimConfig({ GUEST_PORT: '' }).port).toBe(4000);
+    expect(loadGuestSimConfig({ WEBHOOK_SECRET: 'x', GUEST_PORT: '' }).port).toBe(4000);
   });
 
   it('loads config defaults and overrides', () => {
-    expect(loadGuestSimConfig({})).toEqual({
+    expect(loadGuestSimConfig({ WEBHOOK_SECRET: 'x' })).toEqual({
       port: 4000,
       serverBaseUrl: 'http://localhost:3000',
-      webhookSecret: 'dev-webhook-secret',
+      webhookSecret: 'x',
     });
     expect(
       loadGuestSimConfig({ GUEST_PORT: '4500', SERVER_BASE_URL: 'http://example.test', WEBHOOK_SECRET: 'x' }),

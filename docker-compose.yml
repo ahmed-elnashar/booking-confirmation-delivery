@@ -1,42 +1,69 @@
 # docker compose up --build                            file store, no database started (the default)
 # STORE=pg docker compose --profile pg up --build      the same stack on Postgres
+#
+# No secret is written in this file. On the first start the `secrets` service makes random ones in
+# a volume, and the server and the guest-sim read them from there. To print the ops token for the
+# console (http://localhost:3000/console):
+#   docker compose exec server sh -c 'grep OPS_TOKEN /secrets/env'
+# Your own value wins over the generated one: OPS_TOKEN=... docker compose up --build
 services:
+  # One-shot: writes WEBHOOK_SECRET, ACK_SECRET and OPS_TOKEN to /secrets/env if the file is not
+  # there yet, then exits. The values stay in the volume across restarts.
+  secrets:
+    build: .
+    command: ['sh', 'docker/make-secrets.sh']
+    volumes:
+      - secrets:/secrets
+
   server:
     build: .
-    command: ['npm', 'start']
+    # with-secrets.sh loads /secrets/env, then runs the command.
+    command: ['sh', 'docker/with-secrets.sh', 'npm', 'start']
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     environment:
       PORT: '3000'
       GUEST_BASE_URL: http://guest-sim:4000
-      # Turns on the /ops routes. A demo value: set a real secret anywhere else.
-      OPS_TOKEN: dev-ops-token
+      # Empty unless you set them yourself; then yours win over the generated ones.
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      ACK_SECRET: ${ACK_SECRET:-}
+      OPS_TOKEN: ${OPS_TOKEN:-}
       STORE: ${STORE:-file}
       # Only read with STORE=pg. PgStore retries the first connection while the database boots.
       DATABASE_URL: postgres://postgres:postgres@db:5432/bookings
     volumes:
       # The file store lives here, so bookings and pending deliveries survive a restart.
       - server-data:/app/data
+      - secrets:/secrets:ro
     depends_on:
-      - guest-sim
+      secrets:
+        condition: service_completed_successfully
+      guest-sim:
+        condition: service_started
 
   guest-sim:
     build: .
-    command: ['npm', 'run', 'start:guest']
+    command: ['sh', 'docker/with-secrets.sh', 'npm', 'run', 'start:guest']
     ports:
-      - '4000:4000'
+      - '127.0.0.1:4000:4000'
     environment:
       GUEST_PORT: '4000'
       SERVER_BASE_URL: http://server:3000
       # The page's links are opened by the browser, which cannot resolve the name `server`.
       SERVER_PUBLIC_URL: http://localhost:3000
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
 
   # Starts only with --profile pg. Host port 55432, so it does not clash with a local Postgres.
   db:
     image: postgres:17-alpine
     profiles: ['pg']
     ports:
-      - '55432:5432'
+      - '127.0.0.1:55432:5432'
     environment:
       POSTGRES_DB: bookings
       POSTGRES_USER: postgres
@@ -53,3 +80,4 @@ services:
 volumes:
   server-data:
   db-data:
+  secrets:

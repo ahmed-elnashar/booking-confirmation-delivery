@@ -8,17 +8,18 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
 import { buildGuestSim } from '../guest-sim/app';
 import type { GuestSimConfig } from '../guest-sim/config';
 import type { DeviceMode, DeviceView } from '../guest-sim/devices';
-import { loadConfig } from '../src/config';
+import { DEFAULT_DATABASE_URL, loadConfig } from '../src/config';
 import { createDispatcher } from '../src/delivery/dispatcher';
 import { reconcile, type ReconcileResult, type ReconcileSnapshot } from '../src/reconcile';
 import { buildServer } from '../src/server';
 import { readNumber, readString, type Env } from '../src/shared/env';
 import { nearestRank } from '../src/shared/percentiles';
-import { FileStore, PgStore } from '../src/store';
+import { randomSecretsEnv } from '../src/shared/secrets';
+import { FileStore, loadPgStore } from '../src/store';
+import type { PgStore } from '../src/store/pg-store';
 import type { Config } from '../src/types';
 import { formatResult, readStoreFile } from './reconcile';
 
@@ -67,7 +68,7 @@ export function chaosOptionsFromEnv(env: Env = process.env): ChaosOptions {
     seed: readNumber(env, 'CHAOS_SEED', 1, { integer: true }),
     baseline: readNumber(env, 'CHAOS_BASELINE', 100, { integer: true }),
     store,
-    ...(store === 'pg' ? { databaseUrl: readString(env, 'DATABASE_URL', loadConfig({}).databaseUrl) } : {}),
+    ...(store === 'pg' ? { databaseUrl: readString(env, 'DATABASE_URL', DEFAULT_DATABASE_URL) } : {}),
   };
 }
 
@@ -159,7 +160,8 @@ export async function runChaos(
   let stopping = false;
   const storeKind = options.store ?? 'file';
 
-  const baseConfig: Config = { ...loadConfig({}), ...CHAOS_TIMINGS, store: storeKind };
+  // Fresh random secrets for this run only, shared by the server and the sim below.
+  const baseConfig: Config = { ...loadConfig(randomSecretsEnv()), ...CHAOS_TIMINGS, store: storeKind };
   const databaseUrl = options.databaseUrl ?? baseConfig.databaseUrl;
   let pgSchema: string | null = null;
   const simConfig: GuestSimConfig = {
@@ -169,6 +171,7 @@ export async function runChaos(
   };
   const sim = buildGuestSim({ config: simConfig, logger: false });
   let store: FileStore | PgStore | null = null;
+  let pgStore: PgStore | null = null;
   let server: ReturnType<typeof buildServer> | null = null;
   let dispatcher: ReturnType<typeof createDispatcher> | null = null;
   let dispatcherStopped = false;
@@ -182,8 +185,9 @@ export async function runChaos(
     const simUrl = await sim.listen({ port: 0, host: '127.0.0.1' });
     const config: Config = { ...baseConfig, guestBaseUrl: simUrl, dataFile };
     if (storeKind === 'pg') {
+      const { PgStore } = await loadPgStore();
       pgSchema = `chaos_${randomUUID().replaceAll('-', '')}`;
-      store = await PgStore.open({ connectionString: databaseUrl, schema: pgSchema });
+      store = pgStore = await PgStore.open({ connectionString: databaseUrl, schema: pgSchema });
     } else {
       store = await FileStore.open({ file: dataFile });
     }
@@ -281,7 +285,7 @@ export async function runChaos(
     // Nothing may change under the check below, so no more sends from here on.
     await dispatcher.stop();
     dispatcherStopped = true;
-    const snapshot = store instanceof PgStore ? await store.snapshot() : await readStoreFile(dataFile);
+    const snapshot = pgStore ? await pgStore.snapshot() : await readStoreFile(dataFile);
     const devices = await http.devices();
 
     // 4. Report.
@@ -343,6 +347,8 @@ export async function runChaos(
 }
 
 async function dropSchema(connectionString: string, schema: string): Promise<void> {
+  // Only reached with CHAOS_STORE=pg, so `pg` is loaded here and not at the top.
+  const { default: pg } = await import('pg');
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {

@@ -45,7 +45,7 @@ export interface Delivery {
   nextAttemptAt: number;
   /** Epoch ms. Set while IN_FLIGHT: the time we stop waiting for the ack. Null otherwise. */
   leaseUntil: number | null;
-  /** True once attempts reached ALERT_AFTER_ATTEMPTS. Retries still go on. */
+  /** True once attempts reached ALERT_AFTER_ATTEMPTS. Retries still go on. The ack sets it back to false. */
   stuck: boolean;
   createdAt: string;
   deliveredAt: string | null;
@@ -86,7 +86,8 @@ export type DeliveryPatch = Partial<
  * Rules for every implementation:
  * - Each write method is atomic: no other store call can see a half-done write.
  * - Returned objects are copies. Changing them does not change the store.
- * - Assumes one server process (no locking across processes).
+ * - MemoryStore and FileStore assume one server process (no locking across processes). PgStore
+ *   locks rows, so several processes can share one database.
  */
 export interface Store {
   /**
@@ -132,11 +133,11 @@ export interface Config {
   dataFile: string;
   /** STORE_LATENCY_MS, default 0. Every store call waits a random 0..N ms first. */
   storeLatencyMs: number;
-  /** GUEST_BASE_URL, default 'http://localhost:4000'. Where the simulated devices live. */
+  /** GUEST_BASE_URL, default 'http://localhost:4000'. Where the simulated devices live. No trailing slash. */
   guestBaseUrl: string;
-  /** WEBHOOK_SECRET. Shared with the device. Signs every outgoing message. */
+  /** WEBHOOK_SECRET, required. Shared with the device. Signs every outgoing message. */
   webhookSecret: string;
-  /** ACK_SECRET. Server only. Makes the ack tokens. */
+  /** ACK_SECRET, required. Server only. Makes the ack tokens. */
   ackSecret: string;
   /** TICK_MS, default 250. How often the dispatcher looks for due deliveries. */
   tickMs: number;
@@ -158,8 +159,8 @@ export interface Config {
    */
   shutdownGraceMs: number;
   /**
-   * OPS_TOKEN, default '' (ops routes are off). The `/ops/*` routes want it in the `x-ops-token`
-   * header. `/health` and `/metrics` stay open.
+   * OPS_TOKEN, required by loadConfig. The `/ops/*` routes want it in the `x-ops-token` header.
+   * `/health` and `/metrics` stay open. A config built in code with '' turns the ops routes off.
    */
   opsToken: string;
   /**

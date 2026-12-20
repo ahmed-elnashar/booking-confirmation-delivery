@@ -6,14 +6,16 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 363 tests, all green, about 10 seconds, when a Postgres is at hand
-(`TEST_DATABASE_URL`). Without one it is 334: the 29 tests of the Postgres store are skipped, the
-rest is the same. CI runs all of them on every pull request, with a Postgres service.
+`npm test`: 370 tests, all green, about 10 seconds, when a Postgres is at hand
+(`TEST_DATABASE_URL`). Without one it is 341: the 29 tests of the Postgres store are skipped, the
+rest is the same. CI runs two jobs on every pull request: the default one with the `pg` package
+deleted, and an optional one with a Postgres service, which fails if any test is skipped.
+The server does not start without its secrets, so every scenario below runs with random ones.
 
 | Level | Files | Tests | What it covers |
 |---|---|---|---|
-| `test/unit` | 13 | 206 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
-| `test/integration` | 10 | 123 | The HTTP API of the server in one process, without sockets. |
+| `test/unit` | 13 | 212 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
+| `test/integration` | 10 | 124 | The HTTP API of the server in one process, without sockets. |
 | `test/guest-sim` | 2 | 22 | The simulated device and its page. |
 | `test/e2e` | 3 | 12 | Server and simulator on real sockets, short real timings, no fake timers. |
 
@@ -21,7 +23,7 @@ rest is the same. CI runs all of them on every pull request, with a Postgres ser
 
 Each scenario starts a fresh server and a fresh device simulator as two real processes, talks to
 them only with `curl`, and checks what it sees. The verdict is written by the checks, not by hand.
-Last run: commit `e5a47a5`, 2026-12-20 22:32:05 EET. Result: 15 of 15 PASS.
+Last run: commit `e18e58a`, 2026-12-20 23:25:12 EET. Result: 15 of 15 PASS.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -105,7 +107,7 @@ The same valid ack sent again changes nothing: 204 both times, deliveredAt stays
 |---|---|---|---|
 | all three acks answered 204 | `3` | `3` | PASS |
 | delivery status | `DELIVERED` | `DELIVERED` | PASS |
-| deliveredAt did not change on the repeats | `2026-12-20T20:32:31.514Z` | `2026-12-20T20:32:31.514Z` | PASS |
+| deliveredAt did not change on the repeats | `2026-12-20T21:25:39.696Z` | `2026-12-20T21:25:39.696Z` | PASS |
 
 ### S06 Idempotent POST
 
@@ -197,7 +199,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 | still PENDING 3 s after the device became reachable (no retry by itself) | `PENDING` | `PENDING` | PASS |
 | DELIVERED after the manual resend | `DELIVERED` | `DELIVERED` | PASS |
 | exactly one more attempt was made | `1` | `1` | PASS |
-| same messageId before and after | `df439f45-d588-42a9-960d-d31fcd78762a` | `df439f45-d588-42a9-960d-d31fcd78762a` | PASS |
+| same messageId before and after | `5936507a-10a1-4354-b9e2-d8f64511c824` | `5936507a-10a1-4354-b9e2-d8f64511c824` | PASS |
 | resend of a delivered message | `409` | `409` | PASS |
 | ana's device displayed | `1` | `1` | PASS |
 | ben's device received at least 3 more copies after 3 resends | `yes` | `yes` | PASS |
@@ -279,33 +281,33 @@ store     FileStore in a fresh temp folder, removed at the end, every write is a
 settings  baseline 100, bookings 500, guests 20, seconds 20, seed 1
 
 1. Baseline: 100 bookings, every device online.
-   all 100 DELIVERED after 2675 ms
+   all 100 DELIVERED after 2656 ms
 
 2. Chaos: 500 bookings over 20 s, 20 guests, a new mode every 500 ms.
-   92 of 500 bookings not DELIVERED yet when chaos ended
+   129 of 500 bookings not DELIVERED yet when chaos ended
    mode changes: online 165, offline 175, flaky 149, lose-ack 180, slow-ack 131
    schedule fingerprint ffcf9a39 (the same seed gives the same one)
 
 3. Recovery: every device online, waiting up to 120 s.
-   all 600 DELIVERED 1950 ms after recovery started
+   all 600 DELIVERED 3140 ms after recovery started
 
 4. Report
                               baseline     chaos
    bookings                        100       500
    delivered                       100       500
    delivery rate %               100.0     100.0
-   time to delivered p50 ms        528      1834
-   time to delivered p95 ms        693      7090
-   time to delivered max ms        716     19959
+   time to delivered p50 ms        545      2453
+   time to delivered p95 ms        743      8442
+   time to delivered max ms        772     12796
    attempts p50                      1         2
-   attempts p95                      1         4
-   attempts max                      1        11
-   device messages received        100       700
+   attempts p95                      1         5
+   attempts max                      1         7
+   device messages received        100       706
    device messages displayed       100       500
-   reached the stuck alert           0         1
-   phase wall clock ms            2675     20020
-   undelivered when chaos ended: 92
-   recovery wall clock: 1950 ms
+   reached the stuck alert           0         0
+   phase wall clock ms            2656     20178
+   undelivered when chaos ended: 129
+   recovery wall clock: 3140 ms
    Percentiles use the nearest-rank method: the value at rank ceil(p / 100 * n) of the sorted list.
    The chaos percentiles mostly measure how long this script kept devices unreachable, not the
    speed of the server. The baseline is the number for a healthy network.
@@ -342,10 +344,10 @@ Postgres schema (Postgres 17 in Docker on the same laptop). It ended with `CHAOS
 | | File store, healthy | Postgres, healthy | File store, chaos | Postgres, chaos |
 |---|---|---|---|---|
 | Delivered, % | 100.0 | 100.0 | 100.0 | 100.0 |
-| Time to delivered p50, ms | 528 | 252 | 1834 | 1045 |
-| Time to delivered p95, ms | 693 | 311 | 7090 | 4848 |
-| Attempts p95 | 1 | 1 | 4 | 6 |
-| Messages received by devices | 100 | 100 | 700 | 753 |
+| Time to delivered p50, ms | 545 | 265 | 2453 | 1085 |
+| Time to delivered p95, ms | 743 | 355 | 8442 | 4558 |
+| Attempts p95 | 1 | 1 | 5 | 5 |
+| Messages received by devices | 100 | 100 | 706 | 764 |
 | Confirmations shown | 100 | 100 | 500 | 500 |
 
 On a healthy network Postgres roughly halves the wait, because a write no longer rewrites the
@@ -390,14 +392,49 @@ timeline, switch the device on, see it delivered, try a resend on it.
 | 3, after the height fix | Screenshot pass only: the page is exactly 900 pixels high in a 900 pixel window, no scroll in either direction, and the detail panel scrolls inside itself. See [console.png](console.png) |
 | 4, after review round 2 | The review found that a second press of Connect started a second poller and a second stream. After the fix, measured with request counting: 5 `GET /metrics` in 5 seconds before and after a second Connect, 2 streams started and the first one ended, each delivery once in the live log, and a wrong token on a later press kept the running session ("The earlier connection is kept") |
 
-Leak checks in passes 1 and 2, on the text of the whole page at the end: the full guest emails were
+### The demo video
+
+[demo/demo.mp4](demo/demo.mp4) (66 seconds, 1440x900) and [demo/demo.gif](demo/demo.gif) are a new
+recording of the console on `v1.2`, made after the height fix and the Connect fix. The raw
+recording is 69 seconds, driven by Playwright in headless Chromium against a fresh server and a
+fresh device simulator. It was then edited:
+
+| Edit | What |
+|---|---|
+| Dead time removed | Stretches where the picture does not change are cut, with 0.3 seconds kept on each side of a change. They are mostly the pauses where the script took screenshots |
+| One wait sped up | The 18 seconds in which the server retries until the delivery is flagged as stuck play 4 times faster, with a "4x" badge |
+| Captions | 14 short captions, drawn after the cut and checked frame by frame against the picture |
+| One close-up | The last 6.5 seconds are a still of the live log panel, so the text can be read |
+
+What the video shows, in order: a booking delivered on the first try; a phone taken offline, the
+retries, and the delivery after the phone is back (received 1, shown 1); a phone that never
+confirms, three manual resends (received 4, shown 1); the same delivery flagged as stuck after 10
+attempts; the phone fixed and one manual resend that delivers it (received 12, shown 1); the live
+log with `/devices/[guest]/online` and `/[code]` where the email and the code would be.
+
+What a viewer should know:
+
+- The browser was headless, so there is no mouse pointer in the picture and the form fields fill
+  at once. The captions say what the operator does.
+- The phone that never confirms was set to that mode before the recording started, with one call
+  to the simulator. The console has no button for it.
+- The lookup that puts `/[code]` in the log was sent by the recording script, not typed on screen.
+  The script read the code from the simulator and never printed it.
+- The close-up still was taken in a second browser session on the same server state, right after
+  the recording. The live log refills from the server's buffer, so the lines are the same.
+- No numbers on screen were changed. The raw recording is kept outside the repository.
+
+The leak check ran in pass 2, on the text of the whole page at the end: the full guest emails were
 not on the page (only masked, like `a***@example.com`), and the confirmation codes read from the
 simulator were not on the page. The live log shows the "device is online" call as
 `/devices/[guest]/online`.
 
 The first pass also reported two things that were not true (a backoff of 2 minutes, a `200` for a
-resend of a delivered message). Both were measured with `curl` against the running server before
-any change: 0 to 2 seconds under a 5 second cap, and `409`.
+resend of a delivered message). Both were checked with `curl` against the running server before
+any change, and that output was not kept. What is on disk are the browser logs of the passes: 159
+retry waits between 51 and 4,915 ms, all under the 5 second cap of the run, and `409
+already_delivered` for the resend. The two claims were in the tester's report, not in its evidence
+file, which says "the backoff grew far above the 5 s stated".
 
 ## 5. What QA found
 
@@ -406,16 +443,19 @@ Found by running the real thing, after the unit tests and two code reviews were 
 | Found by | What | Outcome |
 |---|---|---|
 | Reading the output of the first `npm run demo` | The device view returned the ack token of each message | Fixed, with a test that lists the exact fields |
-| Browser pass 1 | The inbox table was 779 px wide in a 552 px card, so the resend counter and the timeline link were hidden | Fixed: one card per row |
+| Browser pass 1 | The inbox table was 779 px wide in a 552 px card (numbers from the tester's report; the evidence file on disk is from the re-run), so the resend counter and the timeline link were hidden | Fixed: one card per row |
 | Browser pass 1 | Every page load asked for `/favicon.ico` and got a `404` | Fixed |
 | Browser pass 2 | On a phone the page was 13 px wider than the screen | Fixed, measured again: 393 px on a 393 px screen |
 | Browser pass 2 | On a phone the last table column needs a small sideways scroll | Left as it is, listed under NOT BUILT |
 | Backend run 2 | The chaos scenario reported 1 of 50 bookings not delivered | My QA script was wrong, not the server: a quoting mistake sent a broken body, so the devices were never switched back to `online`. One stayed `offline`, and the server did what it should (71 attempts, `stuck` flag, still retrying). The helper now checks its own HTTP status, and the scenario checks that all devices are online at the end |
 | `docker compose up --build` | Nothing wrong: a booking was delivered, the page was served, and the data was still there after a restart of the server container | Run once by hand, not part of CI |
-| QA scenario S13, first design | A browser that opens a code URL also asks for `/favicon.ico`. That request counted as a failed lookup, so ten page loads would have locked a guest out | Fixed before it shipped: only a well formed code that no booking has counts as a miss |
+| First real run of QA scenario S13 | A browser that opens a code URL also asks for `/favicon.ico`. In the orchestrator's first rule that request counted as a failed lookup, so ten page loads would have locked a guest out | The orchestrator changed its own rule before it shipped: only a well formed code that no booking has counts as a miss |
 | First real `npm run chaos` | The report said "flagged stuck: 0" from a flag that the ack clears, so it would always say 0 | Fixed: counted from the number of attempts |
 | QA scenario S14, first version | It failed although the fix was in place | The scenario was wrong, not the fix: the simulated device only tells the server it is online when it comes back from `offline`. Corrected. It now passes with the fix and fails on the `v1.1` code |
 | First run of the Postgres store tests | 1 of 84 store tests failed: the update callback could change the stored delivery, because its copy shared the `history` array | Fixed with a deep copy. The session that wrote the store could not reach a database, so this was the first time any of its code ran |
+| Final review of `v1.2`, run against a real server | With the default secrets, anyone who knows a reservation id could read the message id from the public timeline, make the ack token and send it: booking `202`, forged ack `204`, state `DELIVERED` with no send at all | Fixed: the server and the simulator do not start without their secrets, and the known demo values need `DEV_SECRETS=1`. The scenarios now run with random secrets |
+| `docker compose up --build` on the fixed code | Nothing wrong: runs as the `node` user, ports on `127.0.0.1`, a booking was delivered, the ops routes answered `401` without a token and with `dev-ops-token` and `200` with the generated one, and an ack forged with the old default secret got `401` and left the delivery `PENDING` | Run once by hand, not part of CI |
+| Final review of `v1.2`, reading the logs of the demo recording | The simulator's own request log prints the guest contact in the path (122 lines in that run). The server's log had none | Not fixed: the simulator stands for the guest's phone. Written under NOT BUILT (an opaque device id) |
 | QA scenario S15, first versions | The script hung, then reported `202/200` for two posts of one reservation as a failure | Both were mistakes in the script: it waited on the server processes, not on the two requests, and the protocol says a repeat gets `200`. The server was right |
 | `docker compose up --build`, again with the extras, on both stores | Nothing wrong. Default: file store, no database container started. With `STORE=pg` and `--profile pg`: the booking was a row in Postgres and was still found after a restart of the server container | Run by hand, not part of CI |
 | First real run of the console's live log | It showed a guest's email, inside the URL of the "device is online" call. The request log had had the same line since PR 2 | Fixed: the URL redaction now hides the contact in that path, for the log and for the stream |

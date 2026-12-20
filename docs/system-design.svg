@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 580" width="1000" height="580" role="img" aria-labelledby="sd-title sd-desc" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<!--
+  Life of one confirmation message. Paths are relative to the repo root.
+
+  1  Booking API to Store: booking and delivery saved in one write (the outbox)
+     src/bookings/routes.ts:105        const result = await store.createBooking(booking, delivery);
+     src/store/memory-store.ts:35      draft.insert(structuredClone(booking), structuredClone(delivery));
+     src/store/file-store.ts:47        await rename(tmp, this.file);  (STORE=file is the default: src/config.ts:5)
+
+  2  Store to Dispatcher: claim due deliveries, IN_FLIGHT with a lease
+     src/delivery/dispatcher.ts:153    const claimed = await store.claimDue(now(), config.claimBatch, config.ackTimeoutMs);
+     src/store/memory-store.ts:65      .filter((d) => d.state === 'PENDING' && d.nextAttemptAt <= now)
+     src/store/memory-store.ts:72      state: 'IN_FLIGHT', (73 attempts + 1, 74 leaseUntil: now + leaseMs)
+
+  3  Dispatcher to Guest device: signed POST to the device inbox
+     src/delivery/dispatcher.ts:141    const send = sendConfirmation(claimed, { config, fetchImpl, now })
+     src/delivery/channel.ts:29        const url = `${baseUrl}/devices/${encodeURIComponent(delivery.guest)}/inbox`;
+     src/delivery/channel.ts:42        headers: { 'content-type': 'application/json', 'x-signature': signBody(config.webhookSecret, body) },
+     guest-sim/app.ts:53               if (!verifyBody(deps.config.webhookSecret, rawBody, signature)) {
+
+  4  Guest device to Ack API: POST /acks with the ackToken from the message
+     guest-sim/app.ts:69               void sendAck(guest, message.messageId, message.ackToken);
+     guest-sim/app.ts:154              const response = await fetchImpl(`${deps.config.serverBaseUrl}/acks`, {
+     src/acks/routes.ts:20             app.post('/acks', async (request, reply) => {
+     src/acks/routes.ts:29             if (!verifyAckToken(ackSecret, messageId, ackToken)) {
+
+  5  Ack API to Store: delivery marked DELIVERED
+     src/acks/routes.ts:36             const delivered = await store.updateDelivery(messageId, { states: ['PENDING', 'IN_FLIGHT'] }, () => ({
+     src/acks/routes.ts:37             state: 'DELIVERED',
+
+  6  Ops console and Store: reads the deliveries, can ask for a resend
+     src/console/page.ts:181           const list = await (await opsFetch('/ops/deliveries?all=true')).json();
+     src/ops/deliveries.ts:138         const matching = (await store.listDeliveries()).filter(
+     src/console/page.ts:229           const r = await opsFetch('/ops/deliveries/' + encodeURIComponent(selected) + '/resend', { method: 'POST' });
+     src/ops/deliveries.ts:226         const updated = await store.updateDelivery(messageId, { states: ['PENDING'] }, (pending) => ({
+     src/ops/deliveries.ts:227         nextAttemptAt: Math.min(pending.nextAttemptAt, now()),
+
+  Retry (dashed, no number): no ack before the lease ends, so back to PENDING with a backoff,
+  then claimed and sent again (2 and 3) with the same messageId; the device drops the repeat.
+     src/delivery/dispatcher.ts:86     (d) => d.state === 'IN_FLIGHT' && d.leaseUntil !== null && d.leaseUntil <= at,
+     src/delivery/dispatcher.ts:92     const updated = await store.updateDelivery(  (93 to 95: same send only, retryPatch)
+     src/delivery/dispatcher.ts:65     state: 'PENDING',  (67 nextAttemptAt: woken ? at : at + delay)
+     src/delivery/channel.ts:21        messageId: delivery.messageId,
+     guest-sim/devices.ts:54           const duplicate = item !== undefined;  (55 to 69: only a new messageId is shown)
+-->
+  <title id="sd-title">Booking confirmation delivery: life of one message</title>
+  <desc id="sd-desc">Six boxes: Booking API, Store, Dispatcher, Guest device, Ack API and Ops console. 1: the Booking API saves the booking and its delivery to the Store in one write. 2: the Dispatcher claims the due delivery and sets a lease. 3: it sends a signed POST to the guest device inbox. 4: the device acks with POST /acks. 5: the Ack API marks the delivery DELIVERED in the Store. 6: the Ops console reads the deliveries and can ask for a resend. Dashed retry: with no ack by the end of the lease, the delivery goes back to PENDING with a backoff and is sent again with the same messageId.</desc>
+
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#808080"/>
+    </marker>
+    <marker id="tail" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M10,0 L0,5 L10,10 z" fill="#808080"/>
+    </marker>
+  </defs>
+
+  <!-- Arrows first, so the chips sit on top of them. -->
+  <g fill="none" stroke="#808080" stroke-width="2.5">
+    <path d="M200,122 L338,228" marker-end="url(#head)"/>
+    <path d="M640,228 L828,122" marker-end="url(#head)"/>
+    <path d="M875,122 L875,468" marker-end="url(#head)"/>
+    <path d="M778,510 L602,510" marker-end="url(#head)"/>
+    <path d="M500,468 L500,332" marker-end="url(#head)"/>
+    <path d="M182,468 L358,332" marker-start="url(#tail)" marker-end="url(#head)"/>
+    <path d="M778,80 L500,80 L500,228" stroke-dasharray="9 7" marker-end="url(#head)"/>
+  </g>
+
+  <!-- Boxes: solid mid-tone fill, white text. -->
+  <g font-weight="700" font-size="20" fill="#ffffff" text-anchor="middle">
+    <rect x="30" y="40" width="220" height="80" rx="10" fill="#2563eb"/>
+    <text x="140" y="74">Booking API</text>
+    <text x="140" y="100" font-size="16" font-weight="400">POST /bookings</text>
+
+    <rect x="780" y="40" width="190" height="80" rx="10" fill="#7c3aed"/>
+    <text x="875" y="74">Dispatcher</text>
+    <text x="875" y="100" font-size="16" font-weight="400">claim, send, sweep</text>
+
+    <rect x="300" y="230" width="400" height="100" rx="10" fill="#0e7a6e"/>
+    <text x="500" y="272">Store</text>
+    <text x="500" y="302" font-size="16" font-weight="400">outbox: file by default, Postgres optional</text>
+
+    <rect x="30" y="470" width="200" height="80" rx="10" fill="#8a6100"/>
+    <text x="130" y="504">Ops console</text>
+    <text x="130" y="530" font-size="16" font-weight="400">/console, /ops routes</text>
+
+    <rect x="400" y="470" width="200" height="80" rx="10" fill="#2563eb"/>
+    <text x="500" y="504">Ack API</text>
+    <text x="500" y="530" font-size="16" font-weight="400">POST /acks</text>
+
+    <rect x="780" y="470" width="190" height="80" rx="10" fill="#c2410c"/>
+    <text x="875" y="504">Guest device</text>
+    <text x="875" y="530" font-size="16" font-weight="400">drops repeats</text>
+  </g>
+
+  <!-- Step chips: grey pill, white number badge, white label. -->
+  <g font-size="16" fill="#ffffff">
+    <!-- 1 -->
+    <rect x="124" y="160" width="260" height="30" rx="15" fill="#6b6b6b"/>
+    <circle cx="140" cy="175" r="11" fill="#ffffff"/>
+    <text x="140" y="181" text-anchor="middle" font-weight="700" fill="#6b6b6b">1</text>
+    <text x="158" y="181">booking + delivery, one write</text>
+
+    <!-- 2 -->
+    <rect x="632" y="150" width="206" height="50" rx="14" fill="#6b6b6b"/>
+    <circle cx="648" cy="175" r="11" fill="#ffffff"/>
+    <text x="648" y="181" text-anchor="middle" font-weight="700" fill="#6b6b6b">2</text>
+    <text x="666" y="170">claims due delivery</text>
+    <text x="666" y="191">IN_FLIGHT + lease</text>
+
+    <!-- 3 -->
+    <rect x="793" y="270" width="164" height="50" rx="14" fill="#6b6b6b"/>
+    <circle cx="809" cy="295" r="11" fill="#ffffff"/>
+    <text x="809" y="301" text-anchor="middle" font-weight="700" fill="#6b6b6b">3</text>
+    <text x="827" y="290">signed POST</text>
+    <text x="827" y="311">to device inbox</text>
+
+    <!-- 4 -->
+    <rect x="628" y="485" width="140" height="50" rx="14" fill="#6b6b6b"/>
+    <circle cx="644" cy="510" r="11" fill="#ffffff"/>
+    <text x="644" y="516" text-anchor="middle" font-weight="700" fill="#6b6b6b">4</text>
+    <text x="662" y="505">device acks</text>
+    <text x="662" y="526">POST /acks</text>
+
+    <!-- 5 -->
+    <rect x="405" y="385" width="190" height="30" rx="15" fill="#6b6b6b"/>
+    <circle cx="421" cy="400" r="11" fill="#ffffff"/>
+    <text x="421" y="406" text-anchor="middle" font-weight="700" fill="#6b6b6b">5</text>
+    <text x="439" y="406">marks DELIVERED</text>
+
+    <!-- 6 -->
+    <rect x="180" y="375" width="181" height="50" rx="14" fill="#6b6b6b"/>
+    <circle cx="196" cy="400" r="11" fill="#ffffff"/>
+    <text x="196" y="406" text-anchor="middle" font-weight="700" fill="#6b6b6b">6</text>
+    <text x="214" y="395">reads deliveries</text>
+    <text x="214" y="416">can ask a resend</text>
+
+    <!-- Retry: no number, dashed white edge to match the dashed arrow. -->
+    <rect x="335" y="55" width="330" height="50" rx="14" fill="#6b6b6b"/>
+    <rect x="338" y="58" width="324" height="44" rx="11" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="500" y="76" text-anchor="middle">retry: no ack by lease end</text>
+    <text x="500" y="96" text-anchor="middle">PENDING + backoff, same messageId</text>
+  </g>
+</svg>
