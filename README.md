@@ -181,6 +181,7 @@ reading.
 | A stronger guard on `GET /:code` | There are about 60 million codes. A limit on failed lookups is built (10 unknown codes per IP per minute, then `429`), but it is per IP only. So guests who share one building Wi-Fi can be locked out for 60 seconds by one scanner on that network, and a scanner with many addresses is not stopped. In production I would also limit per code prefix or per device, make the code longer, and keep the counters in a shared store. Behind a reverse proxy the server must be told to trust the proxy's forwarded address, or every guest shares one counter. |
 | Accounts for the ops routes | `/ops/*` is guarded by one shared token (`OPS_TOKEN`). No users, no roles, no audit trail beyond one log line per manual resend. |
 | A console for more than one server process | The live log is a ring of the last 200 log events in the memory of one process. With two server processes (possible on Postgres) each console shows the log of the process it is connected to. The counts and the deliveries come from the store, so they are right. Next: events in the database or on a bus. Also, the page's JavaScript has no unit tests: it is covered by the browser walk only. |
+| Automated tests for the console page | The server side of the console is tested (routes, event buffer, redaction). The JavaScript in the page is not: it was checked by hand in a real browser, four passes, and two of its bugs were found that way and one by review. Production: a Playwright test in CI for the page. |
 | Auth on `POST /bookings` | The brief does not ask for it. A real booking system would call this with a service key. |
 | A real channel (email, SMS, push) | The brief says to simulate it. The sender is one small file (`src/delivery/channel.ts`), a real provider would replace it. |
 | A second channel when a guest stays unreachable | The server retries forever on one channel. After the `stuck` flag I would fall back to SMS or email, or page a person. |
@@ -315,18 +316,20 @@ before a commit, and the QA scenarios run against real processes with curl.
 |---|---|---|---|
 | Pre | not timed | about 5 | Read the brief. The design plan was drafted by an AI session, so it is not in my time |
 | 1 | 2026-12-20 19:04 to 21:02 | 116 | Core, delivery engine, first extras, documents (`v1.0`) |
-| 2 | 2026-12-20 21:10 to 22:24 | 74 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`) |
-| **Total** | | **about 195** (3 h 15 min) | 5 + 116 + 74 |
+| 2 | 2026-12-20 21:10 to 22:34 | 84 | Ops extras (`v1.1`). Metrics percentiles, the gap fix, the Postgres store, the ops console (`v1.2`) |
+| **Total** | | **about 205** (3 h 25 min) | 5 + 116 + 84 |
 
 Breaks and waiting are left out: session 1 is 118 minutes on the clock minus a 2-minute wait with no
 work (20:37 to 20:39), and the 8 minutes between the sessions are not counted. This table is updated
-in every pull request before its merge. The times come from `date` on my machine, and
+in every pull request before its merge. The merge of the last pull request, the check on a fresh clone
+and the tag `v1.2` came right after 22:34, a few minutes, and are not counted. The times come from
+`date` on my machine, and
 [TIME_LOG.md](TIME_LOG.md) has every phase. Several AI sessions worked at the same time, so this is
 my wall-clock time, not the sum of what the machines did.
 
 ## DESIGN
 
-[docs/DESIGN.md](docs/DESIGN.md): two diagrams, twelve decisions with the reason for each.
+[docs/DESIGN.md](docs/DESIGN.md): two diagrams, fifteen decisions with the reason for each.
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md): every endpoint, the message format, the states, how the
 simulated device behaves.

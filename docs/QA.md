@@ -21,7 +21,7 @@ rest is the same. CI runs all of them on every pull request, with a Postgres ser
 
 Each scenario starts a fresh server and a fresh device simulator as two real processes, talks to
 them only with `curl`, and checks what it sees. The verdict is written by the checks, not by hand.
-Last run: commit `712e665`, 2026-12-20 22:20:12 EET. Result: 15 of 15 PASS.
+Last run: commit `e5a47a5`, 2026-12-20 22:32:05 EET. Result: 15 of 15 PASS.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -105,7 +105,7 @@ The same valid ack sent again changes nothing: 204 both times, deliveredAt stays
 |---|---|---|---|
 | all three acks answered 204 | `3` | `3` | PASS |
 | delivery status | `DELIVERED` | `DELIVERED` | PASS |
-| deliveredAt did not change on the repeats | `2026-12-20T20:20:38.433Z` | `2026-12-20T20:20:38.433Z` | PASS |
+| deliveredAt did not change on the repeats | `2026-12-20T20:32:31.514Z` | `2026-12-20T20:32:31.514Z` | PASS |
 
 ### S06 Idempotent POST
 
@@ -197,7 +197,7 @@ A delivery is stuck behind a 10-minute backoff. The ops list shows it without th
 | still PENDING 3 s after the device became reachable (no retry by itself) | `PENDING` | `PENDING` | PASS |
 | DELIVERED after the manual resend | `DELIVERED` | `DELIVERED` | PASS |
 | exactly one more attempt was made | `1` | `1` | PASS |
-| same messageId before and after | `1d12166a-a74a-43be-b347-8598d7c59cc9` | `1d12166a-a74a-43be-b347-8598d7c59cc9` | PASS |
+| same messageId before and after | `df439f45-d588-42a9-960d-d31fcd78762a` | `df439f45-d588-42a9-960d-d31fcd78762a` | PASS |
 | resend of a delivered message | `409` | `409` | PASS |
 | ana's device displayed | `1` | `1` | PASS |
 | ben's device received at least 3 more copies after 3 resends | `yes` | `yes` | PASS |
@@ -388,6 +388,7 @@ timeline, switch the device on, see it delivered, try a resend on it.
 | 1, before the fixes | All 7 steps could be done, but 3 defects: clicks on a row or on Resend were sometimes lost, the live log held only the console's own polling requests, and the page was 2,452 pixels high |
 | 2, after the fixes | 10 of 10 row clicks changed the selection while the row was updating, 5 of 5 Resend clicks sent a request, the live log showed the delivery lines and no polling line, a resend of a delivered message showed `409 already_delivered` next to the button. One defect left: the page was 25 pixels higher than the window |
 | 3, after the height fix | Screenshot pass only: the page is exactly 900 pixels high in a 900 pixel window, no scroll in either direction, and the detail panel scrolls inside itself. See [console.png](console.png) |
+| 4, after review round 2 | The review found that a second press of Connect started a second poller and a second stream. After the fix, measured with request counting: 5 `GET /metrics` in 5 seconds before and after a second Connect, 2 streams started and the first one ended, each delivery once in the live log, and a wrong token on a later press kept the running session ("The earlier connection is kept") |
 
 Leak checks in passes 1 and 2, on the text of the whole page at the end: the full guest emails were
 not on the page (only masked, like `a***@example.com`), and the confirmation codes read from the
@@ -419,3 +420,4 @@ Found by running the real thing, after the unit tests and two code reviews were 
 | `docker compose up --build`, again with the extras, on both stores | Nothing wrong. Default: file store, no database container started. With `STORE=pg` and `--profile pg`: the booking was a row in Postgres and was still found after a restart of the server container | Run by hand, not part of CI |
 | First real run of the console's live log | It showed a guest's email, inside the URL of the "device is online" call. The request log had had the same line since PR 2 | Fixed: the URL redaction now hides the contact in that path, for the log and for the stream |
 | Browser walk of the console, pass 1 | Lost clicks, a live log full of the console's own polling, a page 2,452 pixels high | All three fixed, then checked in pass 2 |
+| Review round 2 on PR 6, then a browser pass | Pressing Connect again started a second poller and a second stream. A mistyped token on a later press emptied the table | Fixed, then measured in a browser (pass 4) |
