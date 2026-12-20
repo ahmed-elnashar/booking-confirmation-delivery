@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { verifyBody } from '../src/shared/signing';
+import { signBody, verifyBody } from '../src/shared/signing';
 import type { GuestSimConfig } from './config';
 import { DeviceRegistry, type DeviceMode } from './devices';
 
@@ -25,7 +25,12 @@ export function buildGuestSim(deps: {
   random?: () => number;
   logger?: boolean;
 }): FastifyInstance {
-  const app = Fastify({ logger: deps.logger ?? true });
+  const app = Fastify({
+    logger: deps.logger ?? true,
+    // A guest may be 254 characters, and longer once URL-encoded. The default of 100 would answer 414
+    // on every try, so that guest would never get the confirmation.
+    routerOptions: { maxParamLength: 4096 },
+  });
   const fetchImpl = deps.fetchImpl ?? fetch;
   const random = deps.random ?? Math.random;
   const registry = new DeviceRegistry();
@@ -90,7 +95,13 @@ export function buildGuestSim(deps: {
     const view = registry.get(guest);
     if (previousMode === 'offline' && view.mode !== 'offline') {
       reply.raw.once('finish', () => {
-        void fetchImpl(`${deps.config.serverBaseUrl}/devices/${encodeURIComponent(guest)}/online`, { method: 'POST' })
+        // Serialized once: the signature must be over the exact bytes that are sent.
+        const body = JSON.stringify({ guest, sentAt: new Date().toISOString() });
+        void fetchImpl(`${deps.config.serverBaseUrl}/devices/${encodeURIComponent(guest)}/online`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-signature': signBody(deps.config.webhookSecret, body) },
+          body,
+        })
           .then((response) => {
             if (!response.ok) app.log.warn({ status: response.status, guest }, 'online notification failed');
           })

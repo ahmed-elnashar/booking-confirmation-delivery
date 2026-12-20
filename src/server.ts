@@ -1,6 +1,8 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
+import { ackRoutes } from './acks/routes';
 import { bookingRoutes } from './bookings/routes';
 import { CODE_PATTERN, generateCode as defaultGenerateCode } from './codes';
+import { deviceRoutes } from './devices/routes';
 import type { Config, Store } from './types';
 
 export interface ServerDeps {
@@ -52,6 +54,9 @@ const CLIENT_ERROR_NAMES: Record<number, string> = {
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const app = Fastify({
     logger: (deps.logger ?? true) ? { serializers: { req: serializeRequest } } : false,
+    // A guest may be 254 characters, and URL-encoded up to 12 per character. The default of 100 would
+    // answer 414 to POST /devices/:guest/online for a long but valid contact.
+    routerOptions: { maxParamLength: 4096 },
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -71,11 +76,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     return reply.code(404).send({ error: 'not_found', message: 'Unknown route' });
   });
 
+  const now = deps.now ?? Date.now;
   app.register(bookingRoutes, {
     store: deps.store,
     generateCode: deps.generateCode ?? (() => defaultGenerateCode()),
-    now: deps.now ?? Date.now,
+    now,
   });
+  app.register(ackRoutes, { store: deps.store, ackSecret: deps.config.ackSecret, now });
+  app.register(deviceRoutes, { store: deps.store, webhookSecret: deps.config.webhookSecret, now });
 
   return app;
 }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildGuestSim } from '../../guest-sim/app';
 import { loadGuestSimConfig } from '../../guest-sim/config';
 import { loadConfig } from '../../src/config';
-import { signBody } from '../../src/shared/signing';
+import { signBody, verifyBody } from '../../src/shared/signing';
 
 const config = { port: 4000, serverBaseUrl: 'http://server.test', webhookSecret: 'secret' };
 const apps: ReturnType<typeof buildGuestSim>[] = [];
@@ -64,6 +64,13 @@ describe('guest-sim', () => {
     expect((await readDevice(app)).received).toBe(1);
     expect(calls[0]?.url).toBe('http://server.test/acks');
     expect(JSON.parse(calls[0]?.body ?? '{}')).toMatchObject({ messageId: 'm1', ackToken: 'token-m1' });
+  });
+
+  it('accepts a message for a 254-character guest that needs URL encoding', async () => {
+    const app = makeApp({ fetchImpl: async () => new Response(null, { status: 204 }) });
+    const guest = `${'a+'.repeat(121)}@example.com`.slice(0, 254);
+    expect((await deliver(app, guest, message())).statusCode).toBe(200);
+    expect((await readDevice(app, guest)).displayed).toBe(1);
   });
 
   it('dedupes a repeated message and acks it again', async () => {
@@ -191,19 +198,28 @@ describe('guest-sim', () => {
     expect((await app.inject('/devices')).json().devices).toHaveLength(3);
   });
 
-  it('notifies the server only when a device leaves offline mode', async () => {
-    const urls: string[] = [];
+  it('notifies the server with a signed call only when a device leaves offline mode', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
     const app = makeApp({
-      fetchImpl: async (url) => {
-        urls.push(String(url));
+      fetchImpl: async (url, init) => {
+        calls.push({ url: String(url), init });
         return new Response(null, { status: 204 });
       },
     });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'offline' } });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'online' } });
     await app.inject({ method: 'PUT', url: '/devices/ana%40example.com/mode', payload: { mode: 'flaky' } });
-    await waitFor(() => urls.length === 1);
-    expect(urls).toEqual(['http://server.test/devices/ana%40example.com/online']);
+    await waitFor(() => calls.length === 1);
+    expect(calls.map((c) => c.url)).toEqual(['http://server.test/devices/ana%40example.com/online']);
+
+    const { init } = calls[0]!;
+    const body = init?.body as string;
+    const headers = init?.headers as Record<string, string>;
+    expect(init?.method).toBe('POST');
+    expect(headers['content-type']).toBe('application/json');
+    expect(JSON.parse(body)).toEqual({ guest: 'ana@example.com', sentAt: expect.any(String) });
+    expect(new Date(JSON.parse(body).sentAt).toISOString()).toBe(JSON.parse(body).sentAt);
+    expect(verifyBody(config.webhookSecret, body, headers['x-signature'])).toBe(true);
   });
 
   it('clears a pending slow ack when the app closes', async () => {
