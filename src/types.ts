@@ -1,0 +1,145 @@
+// Shared types. This file is the contract between the server, the store and the tests.
+// The wire format (what goes over HTTP) is described in docs/PROTOCOL.md.
+
+/** PENDING: waiting for its next try. IN_FLIGHT: sent, waiting for the ack. DELIVERED: acked, final. */
+export type DeliveryState = 'PENDING' | 'IN_FLIGHT' | 'DELIVERED';
+
+export interface Booking {
+  reservationId: string;
+  guest: string;
+  /** 5 characters, a-z and 0-9, unique across all bookings. */
+  confirmationCode: string;
+  /** ISO 8601 timestamp. */
+  createdAt: string;
+}
+
+/**
+ * How one send ended at the HTTP level.
+ * accepted: the device answered 2xx. This is NOT the ack, the ack is a separate call.
+ * rejected: the device answered with a non-2xx status.
+ * network_error: no answer (connection refused, timeout, reset).
+ */
+export type AttemptOutcome = 'accepted' | 'rejected' | 'network_error';
+
+export interface DeliveryAttempt {
+  /** 1 for the first send, 2 for the first retry, and so on. */
+  attempt: number;
+  sentAt: string;
+  outcome: AttemptOutcome;
+  httpStatus: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
+/** One delivery job per booking. It is created in the same store write as the booking. */
+export interface Delivery {
+  /** Stable id of the message. It is the same on every retry, the device uses it to drop repeats. */
+  messageId: string;
+  reservationId: string;
+  guest: string;
+  confirmationCode: string;
+  state: DeliveryState;
+  /** Number of sends started so far. */
+  attempts: number;
+  /** Epoch ms. A PENDING delivery is due when nextAttemptAt <= now. */
+  nextAttemptAt: number;
+  /** Epoch ms. Set while IN_FLIGHT: the time we stop waiting for the ack. Null otherwise. */
+  leaseUntil: number | null;
+  /** True once attempts reached ALERT_AFTER_ATTEMPTS. Retries still go on. */
+  stuck: boolean;
+  createdAt: string;
+  deliveredAt: string | null;
+  /** The last attempts, oldest first. Capped at HISTORY_LIMIT entries. */
+  history: DeliveryAttempt[];
+}
+
+export const HISTORY_LIMIT = 50;
+
+export type CreateBookingResult =
+  | { ok: true }
+  /** Another booking already has this code. The caller makes a new code and tries again. */
+  | { ok: false; reason: 'code_taken' }
+  /** This reservation already has a booking. Nothing was written. */
+  | { ok: false; reason: 'reservation_exists'; booking: Booking };
+
+/** The condition part of a compare-and-set on a delivery. */
+export interface DeliveryExpectation {
+  /** The update only happens if the current state is one of these. */
+  states: DeliveryState[];
+  /** If set, the update only happens if the current attempts count is exactly this. */
+  attempts?: number;
+}
+
+export type DeliveryPatch = Partial<Omit<Delivery, 'messageId' | 'reservationId' | 'guest' | 'confirmationCode' | 'createdAt'>>;
+
+/**
+ * The only way to read or write state. Every method is async, as if it was real I/O.
+ *
+ * Rules for every implementation:
+ * - Each write method is atomic: no other store call can see a half-done write.
+ * - Returned objects are copies. Changing them does not change the store.
+ * - Assumes one server process (no locking across processes).
+ */
+export interface Store {
+  /**
+   * Inserts the booking and its delivery in one write, or writes nothing.
+   * The store itself enforces "one booking per code" and "one booking per reservation".
+   * If both checks fail, it reports reservation_exists.
+   */
+  createBooking(booking: Booking, delivery: Delivery): Promise<CreateBookingResult>;
+  getByCode(confirmationCode: string): Promise<Booking | null>;
+  getByReservation(reservationId: string): Promise<Booking | null>;
+  getDelivery(messageId: string): Promise<Delivery | null>;
+  getDeliveryByReservation(reservationId: string): Promise<Delivery | null>;
+  /**
+   * Takes up to `limit` deliveries that are PENDING and due (nextAttemptAt <= now), oldest due first.
+   * In the same write it moves each one to IN_FLIGHT, adds 1 to attempts and sets
+   * leaseUntil = now + leaseMs. A delivery can never be returned by two calls at the same time.
+   */
+  claimDue(now: number, limit: number, leaseMs: number): Promise<Delivery[]>;
+  /**
+   * Compare-and-set. If the delivery exists and matches `expect`, applies the patch returned by
+   * `update(current)` and returns the new delivery. Otherwise changes nothing and returns null.
+   * `update` must be a pure, synchronous function.
+   */
+  updateDelivery(
+    messageId: string,
+    expect: DeliveryExpectation,
+    update: (current: Delivery) => DeliveryPatch,
+  ): Promise<Delivery | null>;
+  listDeliveries(): Promise<Delivery[]>;
+  /** Waits for writes in progress to finish. */
+  close(): Promise<void>;
+}
+
+/** Server settings. Every value comes from an env var with a default that is good for a demo. */
+export interface Config {
+  /** PORT, default 3000. */
+  port: number;
+  /** STORE, 'file' (default) or 'memory'. */
+  store: 'file' | 'memory';
+  /** DATA_FILE, default './data/store.json'. */
+  dataFile: string;
+  /** STORE_LATENCY_MS, default 0. Every store call waits a random 0..N ms first. */
+  storeLatencyMs: number;
+  /** GUEST_BASE_URL, default 'http://localhost:4000'. Where the simulated devices live. */
+  guestBaseUrl: string;
+  /** WEBHOOK_SECRET. Shared with the device. Signs every outgoing message. */
+  webhookSecret: string;
+  /** ACK_SECRET. Server only. Makes the ack tokens. */
+  ackSecret: string;
+  /** TICK_MS, default 250. How often the dispatcher looks for due deliveries. */
+  tickMs: number;
+  /** ACK_TIMEOUT_MS, default 3000. How long we wait for the ack before we retry. */
+  ackTimeoutMs: number;
+  /** SEND_TIMEOUT_MS, default 2000. Timeout of one HTTP send. Must be lower than ackTimeoutMs. */
+  sendTimeoutMs: number;
+  /** BACKOFF_BASE_MS, default 500. */
+  backoffBaseMs: number;
+  /** BACKOFF_CAP_MS, default 30000. */
+  backoffCapMs: number;
+  /** ALERT_AFTER_ATTEMPTS, default 10. After this many sends the delivery is flagged stuck. */
+  alertAfterAttempts: number;
+  /** CLAIM_BATCH, default 50. Most deliveries claimed in one tick. */
+  claimBatch: number;
+}
