@@ -42,6 +42,8 @@ is the slow end (95 of 100 are faster). The chaos rows mostly show how long the 
 off. The healthy row shows the server's own speed. Detail and how to run it again:
 [docs/QA.md](docs/QA.md).
 
+[One-page summary](docs/summary.png)
+
 ## HOW TO RUN
 
 You need Node 22 or newer. Nothing else: no database, no external service.
