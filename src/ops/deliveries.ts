@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { describeZodError, maskGuest } from '../bookings/routes';
+import { afterChange, describeZodError, maskGuest } from '../bookings/routes';
+import { maskContact } from '../contacts';
 import type { Delivery, Store } from '../types';
 import { streamEvents, type EventBuffer } from './events';
 
@@ -54,13 +55,19 @@ export function opsTokenMatches(expected: string, given: string | undefined): bo
   return timingSafeEqual(left, right);
 }
 
+/** Only when the delivery has one, so a delivery without a channel keeps the keys it had. */
+function withChannel(d: Delivery) {
+  return d.channel ? { channel: d.channel } : {};
+}
+
 /** One list item. Built field by field: a Delivery holds the confirmation code and the full contact. */
 function deliveryItem(d: Delivery, at: number) {
   const last = d.history.at(-1);
   return {
     messageId: d.messageId,
     reservationId: d.reservationId,
-    guest: maskGuest(d.guest),
+    guest: maskContact(d),
+    ...withChannel(d),
     state: d.state,
     attempts: d.attempts,
     stuck: d.stuck,
@@ -155,10 +162,12 @@ export const opsDeliveryRoutes: FastifyPluginAsync<OpsDeliveryRoutesOptions> = a
     return {
       messageId: d.messageId,
       reservationId: d.reservationId,
-      guest: maskGuest(d.guest),
+      guest: maskContact(d),
+      ...withChannel(d),
       state: d.state,
       attempts: d.attempts,
       stuck: d.stuck,
+      ...afterChange(d),
       nextAttemptAt: d.state === 'PENDING' ? new Date(d.nextAttemptAt).toISOString() : null,
       leaseUntil: d.leaseUntil === null ? null : new Date(d.leaseUntil).toISOString(),
       createdAt: d.createdAt,

@@ -3,7 +3,9 @@
 Two processes talk over HTTP with JSON bodies:
 
 - **server** (port 3000): takes bookings, keeps them, delivers the confirmation, receives acks.
-- **guest-sim** (port 4000): simulated guest devices. One device per guest contact.
+- **guest-sim** (port 4000): simulated guest devices. One device per guest contact. A contact is an
+  address and, since change 1, a channel: `sms` or `email`. Both channels are simulated by the same
+  inbox.
 
 Nothing leaves the machine. The types behind this document are in `src/types.ts`.
 
@@ -15,27 +17,99 @@ token, which only the server can make and only a receiver of the message has.
 
 ### POST /bookings
 
-Request: `{ "reservationId": "R123", "guest": "ana@example.com" }`
+Request: `{ "reservationId": "R123", "guest": "ana@example.com" }`, or with a channel:
+`{ "reservationId": "R123", "guest": "+20 100 123 4567", "channel": "sms" }`
 
 - `reservationId`: 1 to 64 characters from `A-Z a-z 0-9 _ -`.
 - `guest`: not empty, at most 254 characters, spaces around it are removed.
+- `channel`: optional, `"sms"` or `"email"`. Without it the request means what it meant before
+  change 1: `guest` is any text and is not checked further.
+
+With a channel the address is cleaned, checked and stored in the cleaned form:
+
+| Channel | Cleaned | Valid when | Example |
+|---|---|---|---|
+| `sms` | Spaces, `-`, `.`, `(` and `)` are removed | A plus sign, then 7 to 15 digits, the first not 0: `^\+[1-9]\d{6,14}$` | `+20 100 123 4567` is stored as `+201001234567` |
+| `email` | Spaces around it are removed, then lowercased | At most 254 characters, shaped like `name@host.tld`: `^[^\s@]+@[^\s@]+\.[^\s@]+$` | `Ana@Example.com` is stored as `ana@example.com` |
+
+A national number like `0100 123 4567` is refused (`400`): guessing the country could send a code to
+a stranger. The email check is a shape check, not the full standard.
 
 | Case | Status | Body |
 |---|---|---|
 | New reservation | `202` | `{ "reservationId", "status": "pending_delivery", "links": { "delivery": "/bookings/R123/delivery" } }` |
-| Same reservationId and same guest again | `200` | same shape, `status` is `pending_delivery` or `delivered` |
-| Same reservationId, different guest | `409` | `{ "error": "reservation_conflict", "message" }` |
+| Same reservationId and same contact again | `200` | same shape, `status` is `pending_delivery` or `delivered` |
+| Same reservationId, different contact | `409` | `{ "error": "reservation_conflict", "message" }` |
 | Bad input | `400` | `{ "error": "invalid_request", "message" }` |
 | Body larger than 1 MiB | `413` | `{ "error": "payload_too_large", "message" }` |
 | Content type is not JSON or text | `415` | `{ "error": "unsupported_media_type", "message" }` |
 | No free code after 10 tries | `503` | `{ "error": "code_generation_failed", "message" }` |
 
-"Same guest" means equal ignoring case, after trimming: `Ana@x.com` is `ana@x.com`, and `ana silva`
-is `Ana Silva`. The booking keeps the contact it was first made with.
+"Same contact" is one rule, used here and in the contact change below:
+
+- Both contacts have a channel: the same channel and the same cleaned address.
+- One of them, or both, have no channel: the same address ignoring case, after trimming. `Ana@x.com`
+  is `ana@x.com`, and `ana silva` is `Ana Silva`.
+
+The request is compared with the contact the booking has **now**. A repeat of `POST /bookings` never
+changes a contact: that is what `PUT /bookings/:reservationId/contact` is for.
 
 Every error has the same shape, `{ "error", "message" }`, and keeps its real HTTP status.
 
 The confirmation code is **never** in any of these responses.
+
+### PUT /bookings/:reservationId/contact
+
+Changes the contact of a booking whose code is not acknowledged yet. From the moment the change is
+saved, the server starts every send to the new contact only.
+
+Request: `{ "guest": "ana@example.com", "channel": "email" }`. Both fields are required here:
+`channel` is `"sms"` or `"email"`, and `guest` is cleaned and checked for that channel by the rules
+of `POST /bookings`. Only the old body of `POST /bookings` may leave the channel out. The contact
+travels in the body, never in the URL.
+
+A booking that was made without a channel is compared by its address only (the "same contact" rule
+above), so a change to that same address is "the contact the booking already has": the answer is
+`"changed": false`, nothing is written, and the booking does not get the channel from that request.
+It stays a booking without a channel until its address changes.
+
+| Case | Status | Body |
+|---|---|---|
+| The contact was changed | `200` | `{ "reservationId", "status": "pending_delivery", "changed": true, "links": { "delivery" } }` |
+| It is the contact the booking already has | `200` | same shape, `"changed": false`, `status` is `pending_delivery` or `delivered`. Nothing is written |
+| Another contact, and the code is already acknowledged | `409` | `{ "error": "already_delivered", "message" }`. Nothing is written |
+| Unknown reservation | `404` | `{ "error": "not_found", "message" }` |
+| Bad body, no `channel`, or a contact that is not valid for its channel | `400` | `{ "error": "invalid_request", "message" }` |
+
+`413` and `415` are as in `POST /bookings`. No body of this route holds the code or a contact.
+
+What a change does, in one store write (`changeContact` in `src/types.ts`):
+
+- The booking and its delivery get the new contact together. No reader can see one without the other.
+- The delivery becomes `PENDING` and due now, with no backoff. Its lease is cleared and the `stuck`
+  flag is cleared.
+- The `messageId` and the code stay the same. So a device that already has the message drops the
+  repeat, also when the guest changes back to an earlier contact.
+- `attempts` goes on counting. It is the number of each send, so it never starts again.
+- `sendsToOldContacts` is set to `attempts`: every send up to that number was made before this
+  change, to a contact the booking had earlier.
+
+Two limits, said plainly:
+
+- **One send that was already started can still reach the old contact.** It cannot be called back.
+  That send ends within `SEND_TIMEOUT_MS` of its own start, and its start can be a moment after
+  the change: the delivery is claimed first and the request leaves a moment later. Its result is
+  written to the history and changes nothing else, and its ack does not count (see `POST /acks`).
+- **A guest whose old contact had already shown the code sees it on both contacts.** No server can
+  prevent that: the first copy was shown before the change. The delivery counts what it can see of
+  this (`sendsToOldContacts`, `ignoredAcks`).
+
+An ack and a change that arrive at the same moment are two atomic store writes, and exactly one
+wins. Ack first: the change gets `409`. Change first: the ack is for a send made before the change and
+is ignored.
+
+The route has no access check, like `POST /bookings`: the caller is the system that made the
+booking (see [NOT-BUILT.md](NOT-BUILT.md)). The old contacts are not kept.
 
 ### GET /:code
 
@@ -43,12 +117,14 @@ The code is lowercased first, so `A2B34` finds `a2b34`.
 
 | Case | Status | Body |
 |---|---|---|
-| Found | `200` | `{ "confirmationCode", "reservationId", "guest", "createdAt", "delivery": { "status", "attempts", "deliveredAt" } }` |
+| Found | `200` | `{ "confirmationCode", "reservationId", "guest", "channel"?, "createdAt", "delivery": { "status", "attempts", "deliveredAt" } }` |
 | Not 5 characters of `a-z 0-9` | `400` | `{ "error": "invalid_code", "message" }` |
 | Unknown code | `404` | `{ "error": "not_found", "message" }` |
 
 - `guest` is masked: `ana@example.com` becomes `a***@example.com`, anything without `@` becomes its
-  first character plus `***`.
+  first character plus `***`. A contact with the channel `sms` keeps its last 2 digits instead:
+  `+201001234567` becomes `+***67`. The same mask is used by the ops routes and the console.
+- `channel` (`"sms"` or `"email"`) is in the body only when the booking has one.
 - **Limit on failed lookups.** Every `404` of this route (a well formed code that no booking has)
   counts as a miss for the caller's IP address. After `LOOKUP_MISS_LIMIT` misses (default 10) inside
   one window of `LOOKUP_MISS_WINDOW_MS` (default 60 s, starting at the first miss), every lookup
@@ -73,6 +149,17 @@ The delivery timeline of one booking. `404` if the reservation is unknown.
 All times are ISO 8601 strings. `nextAttemptAt` is `null` once the delivery is DELIVERED. `history`
 holds the last 50 attempts: retries never stop, so the list is capped.
 
+Two more fields, each in the body only when it is above 0, so a booking whose contact never changed
+has the same body as before change 1:
+
+- `sendsToOldContacts`: the attempts with a number at or below it were made before the last contact
+  change.
+- `ignoredAcks`: how many acks were ignored because they were for a send made before the last
+  contact change. It tells the person on call that a contact the booking had earlier got the code
+  and answered. It stops at 100.
+
+Neither holds a contact.
+
 The confirmation code is **not** in this response. The route has no access check: whoever knows the
 reservation id can read it, which in practice is the system that made the booking. The code must
 only reach the guest.
@@ -87,16 +174,43 @@ Request: `{ "messageId": "...", "ackToken": "..." }`
 |---|---|
 | Token is right, delivery was PENDING or IN_FLIGHT | `204`, the delivery becomes DELIVERED |
 | Token is right, delivery was already DELIVERED | `204`, nothing changes |
+| Token is right, delivery was already DELIVERED, and the token is for a send made before the last contact change | `204`, nothing changes and nothing is counted. One line is logged |
+| Token is right, but it is for a send made before the last contact change, delivery not DELIVERED yet | `204`, the delivery is **not** completed. `ignoredAcks` goes up by 1 and one line is logged |
 | Token is wrong or missing | `401` `{ "error": "invalid_ack_token" }` |
 | Token is right but the message is unknown | `404` `{ "error": "not_found" }` |
 | Bad body | `400` `{ "error": "invalid_request", "message" }` |
 
 A late ack (the retry timer already fired) is accepted like any other.
 
+**Which send an ack is for.** The token carries the number of the send it came with (section 2).
+An ack is ignored when it is for a send made before the last contact change: `sendsToOldContacts`
+is above 0 and the number in the token is at or below it. A token in the format from before
+change 1 has no number and counts as send 0.
+
+- The rule is about the send, not about who answers. After A, then B, then A again, a late ack for
+  the first send to A is ignored and counted, although A is the contact again: that send was made
+  before the last change. The send to A after the change back has a higher number, and its ack
+  completes the delivery. In the usual case the ignored ack comes from an old contact, and the log
+  line says so for short: `ack from an old contact ignored`.
+- The answer is `204`, the same as for an ack that counts, so the sender learns nothing from it.
+- The check and the count are one compare-and-set in the store, so they cannot disagree, and an ack
+  cannot complete a delivery that a contact change has just moved.
+- `ignoredAcks` stops at 100 (`IGNORED_ACKS_LIMIT`). Such an ack can be repeated without end, and
+  every count is a store write. After 100 the ack is still answered `204` and still logged, and
+  nothing is written.
+- `ignoredAcks` counts only while the delivery is not DELIVERED. An ack for an old send that lands
+  after the delivery is complete writes nothing. It gets one log line of its own,
+  `ack for a send before the last contact change, after the delivery was complete`, so the person
+  on call can still see that an earlier contact answered.
+- Both log lines hold the `messageId`, the `reservationId` and the two numbers, never a contact.
+
 ### POST /devices/:guest/online
 
-Called by the device when it comes back online. Every `PENDING` delivery of that guest becomes due
-now, so it does not wait for the rest of its backoff. For a delivery of that guest with a send open
+Called by the device when it comes back online. `:guest` is the address as the server stores it
+(for `sms` the cleaned number, `+` sent as `%2B`). Only deliveries whose contact is that address
+**now** are touched: after a contact change, a call from the old contact changes nothing.
+
+Every `PENDING` delivery of that guest becomes due now, so it does not wait for the rest of its backoff. For a delivery of that guest with a send open
 (`IN_FLIGHT`), the server remembers the call: if that send fails or gets no ack, the retry is due at
 once instead of after a backoff. This happens one time, a later failed send backs off as usual.
 
@@ -145,6 +259,7 @@ The token check comes before anything else, also before the store is read.
 "createdAt", "ageSeconds", "nextAttemptAt", "lastAttempt" } ] }`
 
 - `guest` is masked like in `GET /:code`. The confirmation code is never in this response.
+- `channel` is in an item only when the delivery has one.
 - `nextAttemptAt` is an ISO time, or `null` while the delivery is `IN_FLIGHT`.
 - `lastAttempt` is `{ "attempt", "sentAt", "outcome", "httpStatus", "error" }` or `null` before the
   first send.
@@ -184,6 +299,8 @@ without `all`. `?stuck=true` still filters.
 "device" }`, or `404` `{ "error": "not_found", "message" }`.
 
 - `guest` is masked. No confirmation code.
+- `channel` is there only when the delivery has one. `sendsToOldContacts` and `ignoredAcks` are
+  there only when above 0, as in the timeline.
 - `nextAttemptAt` is an ISO time while `PENDING`, else `null`. `leaseUntil` is an ISO time while
   `IN_FLIGHT`, else `null`.
 - `history` items are `{ "attempt", "sentAt", "outcome", "httpStatus", "latencyMs", "error" }`.
@@ -221,14 +338,28 @@ Body:
   "reservationId": "R123",
   "attempt": 1,
   "sentAt": "2026-12-20T17:00:00.000Z",
-  "ackToken": "9b1e..."
+  "ackToken": "1.9b1e..."
 }
 ```
 
-- `messageId` is the same on every retry of the same booking. `attempt` and `sentAt` change.
-- `ackToken` is `hex HMAC-SHA256("ack:" + messageId, key ACK_SECRET)`. Only the server can make it,
-  and it only travels inside the message. So the server accepts an ack only for a message it sent,
-  from someone who received it. `ACK_SECRET` is not shared with the device.
+- `{guest}` is the address as stored. After a contact change every new send goes to the new
+  address.
+- `"channel": "sms"` or `"email"` is one more field, in the body only when the delivery has a
+  channel. The simulator stores it with the message and does nothing else with it: both channels
+  are the same inbox here.
+- `messageId` is the same on every retry of the same booking, and after a contact change.
+  `attempt` and `sentAt` change. `attempt` goes on counting after a contact change.
+- `ackToken` is `attempt + "." + hex HMAC-SHA256("ack:" + messageId + ":" + attempt, key ACK_SECRET)`,
+  for example `3.9b1e...` on the third send. Only the server can make it, and it only travels
+  inside the message. So the server accepts an ack only for a message it sent, from someone who
+  received it, and it knows which send that was. `ACK_SECRET` is not shared with the device. The
+  device does not read the token, it sends it back as it got it.
+- The server still reads a token in the format from before change 1,
+  `hex HMAC-SHA256("ack:" + messageId, key ACK_SECRET)`, as send 0. So a message that was on its way
+  during a deploy can still be acknowledged. Such a token completes a delivery only while the contact
+  has not changed after a send.
+- What "acknowledge" means for a real SMS or email provider is not simulated. It is written down
+  as an assumption in [ASSUMPTIONS.md](ASSUMPTIONS.md).
 - A `2xx` answer means only that the network carried the message. It is **not** the ack.
 - Any other answer, or no answer inside `SEND_TIMEOUT_MS`, counts as a failed send.
 
@@ -253,14 +384,23 @@ PENDING --claim--> IN_FLIGHT --ack--> DELIVERED
    ^                   |
    +--- send failed ---+   (at once, next try after the backoff)
    +--- ack timeout ---+   (when leaseUntil passes, next try after the backoff)
+   +- contact changed -+   (at once, due now, no backoff)
 
 PENDING --late ack--> DELIVERED
+PENDING --contact changed--> PENDING   (due now)
+DELIVERED: a contact change is refused
 ```
+
+"ack" here is an ack for a send to the contact the booking has now. An ack for a send to an old
+contact changes no state. There is no new state.
 
 - Backoff with full jitter: the wait is a random value between 0 and
   `min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2^(attempts - 1))`.
 - The server never gives up. After `ALERT_AFTER_ATTEMPTS` sends the delivery is flagged `stuck`
   and a warning is logged, and the retries go on. The ack clears the flag.
+- After a contact change both rules count only the sends to the new contact, `attempts` minus
+  `sendsToOldContacts`: the new contact starts with a short wait, and it is not flagged `stuck`
+  because of sends that went to the old one.
 
 ### Shutdown
 
@@ -297,9 +437,13 @@ When a message arrives at `POST /devices/:guest/inbox`:
 
 4. Storing drops repeats: a `messageId` the device already has is **not shown again**. The device
    counts it in `received`, leaves `displayed` as it is, and still acks it (by the mode rules).
+   Each device remembers only its own messages. So after a contact change the new contact's device
+   shows the message once, also when the old contact's device had shown it before.
 
 So: `received` = every arrival that was stored or matched a stored message, `displayed` = unique
-messages. The guest "sees" a confirmation exactly once when `displayed` counts it once.
+messages. The guest "sees" a confirmation exactly once when `displayed` counts it once. That is per
+device. After a contact change the same message can be shown once on each of two devices: the
+second limit in the section on the contact change.
 
 A device must remember the `messageId`s it has seen for as long as the server may retry. The
 simulator keeps them in memory only, so a restart of the simulator forgets them. A message that is
@@ -333,3 +477,5 @@ DeviceView:
   ]
 }
 ```
+
+An inbox item also has `"channel"` when the message came with one.

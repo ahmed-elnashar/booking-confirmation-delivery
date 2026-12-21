@@ -100,6 +100,22 @@ describe('POST /devices/:guest/online', () => {
     expect(d.wokenAt ?? null).toBeNull();
   });
 
+  it('an "I am online" call whose contact changed between the list and the write changes nothing', async () => {
+    class RacyStore extends MemoryStore {
+      override async listDeliveries() {
+        const listed = await super.listDeliveries();
+        return listed.map((delivery) => ({ ...delivery, guest: 'ana@example.com' }));
+      }
+    }
+    const store = new RacyStore();
+    const { app } = makeApp({ store, now: () => NOW });
+    apps.push(app);
+    await addDelivery(store, 1, { guest: 'new@example.com', nextAttemptAt: LATER });
+
+    expect((await online(app, 'ana@example.com')).statusCode).toBe(204);
+    expect(await store.getDelivery('msg-1')).toMatchObject({ guest: 'new@example.com', nextAttemptAt: LATER });
+  });
+
   it('still counts when the open send fails between the read and the write: the retry is due now', async () => {
     // The route listed the delivery as IN_FLIGHT. Before its write, the send fails and the dispatcher
     // puts the delivery back to PENDING with a backoff.

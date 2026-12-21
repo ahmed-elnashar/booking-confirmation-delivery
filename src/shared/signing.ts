@@ -27,11 +27,22 @@ export function verifyBody(secret: string, rawBody: string, signature: string | 
  * The ack token for a message. Only the server knows the secret, and the token only travels inside
  * the message itself, so only a device that received the message can ack it.
  */
-export function makeAckToken(secret: string, messageId: string): string {
-  return hmacHex(secret, `ack:${messageId}`);
+export function makeAckToken(secret: string, messageId: string, attempt?: number): string {
+  if (attempt === undefined) return hmacHex(secret, `ack:${messageId}`);
+  return `${attempt}.${hmacHex(secret, `ack:${messageId}:${attempt}`)}`;
+}
+
+export function ackTokenAttempt(secret: string, messageId: string, token: string | undefined): number | null {
+  if (!token) return null;
+  const oldToken = makeAckToken(secret, messageId);
+  if (safeEqual(oldToken, token)) return 0;
+  const match = /^(0|[1-9]\d*)\.([0-9a-f]{64})$/.exec(token);
+  if (!match) return null;
+  const attempt = Number(match[1]);
+  if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
+  return safeEqual(makeAckToken(secret, messageId, attempt), token) ? attempt : null;
 }
 
 export function verifyAckToken(secret: string, messageId: string, token: string | undefined): boolean {
-  if (!token) return false;
-  return safeEqual(makeAckToken(secret, messageId), token);
+  return ackTokenAttempt(secret, messageId, token) !== null;
 }

@@ -273,4 +273,19 @@ describe('guest-sim', () => {
       loadGuestSimConfig({ GUEST_PORT: '4500', SERVER_BASE_URL: 'http://example.test', WEBHOOK_SECRET: 'x' }),
     ).toEqual({ port: 4500, serverBaseUrl: 'http://example.test', webhookSecret: 'x' });
   });
+
+  it('a message with a channel is stored with it; a message without one has no channel key', async () => {
+    const app = makeApp();
+    await deliver(app, 'ana@example.com', { ...message('m1'), channel: 'sms' });
+    await deliver(app, 'ana@example.com', message('m2'));
+    const { inbox } = await readDevice(app);
+    expect(inbox[0].channel).toBe('sms');
+    expect(inbox[1]).not.toHaveProperty('channel');
+  });
+
+  it('a message with an unknown channel is refused with 400', async () => {
+    const app = makeApp();
+    const response = await deliver(app, 'ana@example.com', { ...message('m1'), channel: 'fax' });
+    expect(response.statusCode).toBe(400);
+  });
 });

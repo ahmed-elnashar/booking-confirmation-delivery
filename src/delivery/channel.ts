@@ -21,9 +21,10 @@ export async function sendConfirmation(delivery: Delivery, deps: ChannelDeps): P
     messageId: delivery.messageId,
     confirmationCode: delivery.confirmationCode,
     reservationId: delivery.reservationId,
+    ...(delivery.channel ? { channel: delivery.channel } : {}),
     attempt: delivery.attempts,
     sentAt,
-    ackToken: makeAckToken(config.ackSecret, delivery.messageId),
+    ackToken: makeAckToken(config.ackSecret, delivery.messageId, delivery.attempts),
   });
   const baseUrl = config.guestBaseUrl.replace(/\/+$/, '');
   const url = `${baseUrl}/devices/${encodeURIComponent(delivery.guest)}/inbox`;

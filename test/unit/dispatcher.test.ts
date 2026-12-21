@@ -434,6 +434,34 @@ describe('dispatcher tick()', () => {
     for (const line of t.logs) expect(line.obj).toMatchObject({ reservationId: 'R1', messageId: 'msg-1' });
     expect(JSON.stringify(t.logs)).not.toContain('zq7x9');
   });
+
+  it('after a change, backoff and stuck count only the sends to the new contact', async () => {
+    const t = setup({ config: { alertAfterAttempts: 3 } });
+    await addDelivery(t.store, 1, { attempts: 2, sendsToOldContacts: 2, guest: 'new@example.com' });
+
+    await t.tickAndSettle();
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      attempts: 3,
+      stuck: false,
+      nextAttemptAt: START + FIRST_BACKOFF,
+    });
+
+    t.advance(FIRST_BACKOFF);
+    await t.tickAndSettle();
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      attempts: 4,
+      stuck: false,
+      nextAttemptAt: t.now() + SECOND_BACKOFF,
+    });
+
+    t.advance(SECOND_BACKOFF);
+    await t.tickAndSettle();
+    expect(await t.store.getDelivery('msg-1')).toMatchObject({
+      attempts: 5,
+      stuck: true,
+      nextAttemptAt: t.now() + 1_000,
+    });
+  });
 });
 
 describe('dispatcher start() and stop()', () => {

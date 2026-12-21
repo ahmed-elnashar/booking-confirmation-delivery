@@ -43,7 +43,7 @@ describe('sendConfirmation', () => {
       reservationId: 'R1',
       attempt: 3,
       sentAt: '2026-12-20T17:00:00.000Z',
-      ackToken: makeAckToken('ack-secret', 'msg-1'),
+      ackToken: makeAckToken('ack-secret', 'msg-1', 3),
     });
     expect(Object.keys(JSON.parse(rawBody))).toEqual([
       'messageId',
@@ -126,5 +126,21 @@ describe('sendConfirmation', () => {
     });
     const result = await sendConfirmation(makeDelivery({ attempts: 1 }), { config, fetchImpl, now: () => NOW });
     expect(result.error).toHaveLength(200);
+  });
+
+  it('a delivery with a channel sends "channel"; without one the body has no channel key', async () => {
+    const { calls, fetchImpl } = fakeFetch(() => new Response(null, { status: 200 }));
+    await sendConfirmation(makeDelivery({ attempts: 1, channel: 'sms' }), { config, fetchImpl, now: () => NOW });
+    await sendConfirmation(makeDelivery({ attempts: 1 }), { config, fetchImpl, now: () => NOW });
+    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ channel: 'sms' });
+    expect(Object.hasOwn(JSON.parse(calls[1]!.init.body as string), 'channel')).toBe(false);
+  });
+
+  it('every message carries a token with its own send number, on the first send and on a retry', async () => {
+    const { calls, fetchImpl } = fakeFetch(() => new Response(null, { status: 200 }));
+    await sendConfirmation(makeDelivery({ attempts: 1 }), { config, fetchImpl, now: () => NOW });
+    await sendConfirmation(makeDelivery({ attempts: 2 }), { config, fetchImpl, now: () => NOW });
+    expect(JSON.parse(calls[0]!.init.body as string).ackToken).toBe(makeAckToken('ack-secret', 'msg-1', 1));
+    expect(JSON.parse(calls[1]!.init.body as string).ackToken).toBe(makeAckToken('ack-secret', 'msg-1', 2));
   });
 });

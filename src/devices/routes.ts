@@ -52,6 +52,8 @@ export const deviceRoutes: FastifyPluginAsync<DeviceRoutesOptions> = async (app,
       // the one that was listed. A send can fail (or a delivery can be claimed) between the list and
       // this write, and the call must still count: the device said it is reachable now.
       await store.updateDelivery(delivery.messageId, { states: ['PENDING', 'IN_FLIGHT'] }, (current) => {
+        // The contact can change after the list; an old contact must not touch the new delivery.
+        if (current.guest !== guest) return {};
         // Math.min keeps an already overdue delivery at its place in the claim order.
         if (current.state === 'PENDING') return { nextAttemptAt: Math.min(current.nextAttemptAt, at) };
         // A send is open: mark it. Not if it is a newer send than the one listed as open, because

@@ -249,4 +249,93 @@ describe('reconcile', () => {
     const text = JSON.stringify(result.problems);
     for (const code of codes) expect(text).not.toContain(code);
   });
+
+  describe('change 1', () => {
+    it('a booking and a delivery with different channels is channel_mismatch', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.bookings[0] = { ...snapshot.bookings[0]!, channel: 'email' };
+      snapshot.deliveries[0] = { ...snapshot.deliveries[0]!, channel: 'sms' };
+      const result = reconcile(snapshot);
+      expect(kinds(result)).toEqual(['channel_mismatch']);
+      expect(result.problems[0]!.id).toBe('msg-1');
+    });
+
+    it('after a contact change, a copy on another device is counted as onOldContact, not as a problem', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.deliveries[0] = { ...snapshot.deliveries[0]!, sendsToOldContacts: 1 };
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'code1' }]),
+      ];
+      const result = reconcile(snapshot, devices);
+      expect(result.problems).toEqual([]);
+      expect(result.counts.onOldContact).toBe(1);
+    });
+
+    it('without a contact change, a copy on another device is still wrong_device', () => {
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'code1' }]),
+      ];
+      const result = reconcile(cleanSnapshot(), devices);
+      expect(kinds(result)).toEqual(['wrong_device']);
+      expect(result.counts).not.toHaveProperty('onOldContact');
+    });
+
+    it('a copy on an old contact with another code is device_code_mismatch, not an expected copy', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.deliveries[0] = delivery(1, { sendsToOldContacts: 1, attempts: 2 });
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'zzzzz' }]),
+      ];
+      const result = reconcile(snapshot, devices);
+      expect(kinds(result)).toEqual(['device_code_mismatch']);
+      expect(result.counts).not.toHaveProperty('onOldContact');
+      expect(JSON.stringify(result.problems)).not.toContain('zzzzz');
+    });
+
+    it('a clean snapshot has no onOldContact key', () => {
+      const result = reconcile(cleanSnapshot(), cleanDevices());
+      expect(result.counts).not.toHaveProperty('onOldContact');
+    });
+  });
+
+  it('no problem line holds a full contact, only its mask', () => {
+    // Every kind of problem that names a device or a guest, for a phone number and for an email.
+    const phone = '+447700900123';
+    const email = 'maria.lopez@example.org';
+    const other = '+447700900999';
+    const snapshot = {
+      bookings: [booking(1, { guest: phone, channel: 'sms' }), booking(2, { guest: email, channel: 'email' })],
+      deliveries: [delivery(1, { guest: phone, channel: 'sms' }), delivery(2, { guest: email, channel: 'email' })],
+    };
+    const item = (n: number) => ({ messageId: `msg-${n}`, confirmationCode: `code${n}` });
+    const devices: DeviceCount[] = [
+      // msg-1 twice, a message the store does not know, and counters that do not add up.
+      { guest: phone, received: 1, displayed: 5, inbox: [item(1), item(1), item(9)] },
+      // msg-1 on a device that is not its guest's, with no contact change. msg-2 is on no device.
+      { guest: other, received: 0, displayed: 1, inbox: [item(1)] },
+      { guest: email, received: 0, displayed: 2, inbox: [] },
+    ];
+    const result = reconcile(snapshot, devices);
+
+    expect([...new Set(kinds(result))].sort()).toEqual([
+      'displayed_mismatch',
+      'missing_on_device',
+      'received_below_displayed',
+      'shown_twice',
+      'unknown_on_device',
+      'wrong_device',
+    ]);
+    const text = result.problems.map((p) => `${p.id} ${p.detail}`).join('\n');
+    for (const contact of [phone, other, email]) {
+      expect(text).not.toContain(contact);
+      expect(text).not.toContain(contact.replace('+', ''));
+    }
+    // The line still says which device, by its mask.
+    expect(text).toContain('+***23');
+    expect(text).toContain('+***99');
+    expect(text).toContain('m***@example.org');
+  });
 });

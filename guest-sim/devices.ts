@@ -4,6 +4,7 @@ export interface InboxItem {
   messageId: string;
   confirmationCode: string;
   reservationId: string;
+  channel?: 'sms' | 'email';
   firstReceivedAt: string;
   receivedCount: number;
   acksSent: number;
@@ -47,7 +48,7 @@ export class DeviceRegistry {
 
   receive(
     guest: string,
-    message: { messageId: string; confirmationCode: string; reservationId: string },
+    message: { messageId: string; confirmationCode: string; reservationId: string; channel?: 'sms' | 'email' },
   ): { duplicate: boolean; item: InboxItem } {
     const device = this.state(guest);
     let item = device.inboxById.get(message.messageId);
@@ -59,6 +60,7 @@ export class DeviceRegistry {
         messageId: message.messageId,
         confirmationCode: message.confirmationCode,
         reservationId: message.reservationId,
+        ...(message.channel ? { channel: message.channel } : {}),
         firstReceivedAt: this.now().toISOString(),
         receivedCount: 0,
         acksSent: 0,

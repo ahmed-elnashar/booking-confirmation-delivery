@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { CODE_PATTERN } from '../codes';
-import type { Booking, Delivery, Store } from '../types';
+import { maskContact, parseContact, sameContact } from '../contacts';
+import type { Booking, Contact, Delivery, Store } from '../types';
 import { createLookupLimiter } from './lookup-limit';
 
 export const MAX_CODE_TRIES = 10;
@@ -16,10 +17,18 @@ export interface BookingRoutesOptions {
   lookupMissWindowMs: number;
 }
 
+const RESERVATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const guestField = z.string().trim().min(1, 'must not be empty').max(254, 'must be at most 254 characters');
+const channelField = z.enum(['sms', 'email']);
+
 const createBookingBody = z.object({
-  reservationId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'must be 1 to 64 characters of A-Z a-z 0-9 _ -'),
-  guest: z.string().trim().min(1, 'must not be empty').max(254, 'must be at most 254 characters'),
+  reservationId: z.string().regex(RESERVATION_ID, 'must be 1 to 64 characters of A-Z a-z 0-9 _ -'),
+  guest: guestField,
+  // Optional only here: a body without it means what it meant before change 1.
+  channel: channelField.optional(),
 });
+
+const changeContactBody = z.object({ guest: guestField, channel: channelField });
 
 export function describeZodError(error: z.ZodError): string {
   return error.issues
@@ -29,13 +38,7 @@ export function describeZodError(error: z.ZodError): string {
 
 /** `ana@example.com` becomes `a***@example.com`; anything without `@` becomes its first character plus `***`. */
 export function maskGuest(guest: string): string {
-  // Split on the last @: the domain never contains one, a quoted local part might.
-  const at = guest.lastIndexOf('@');
-  const local = at === -1 ? guest : guest.slice(0, at);
-  const domain = at === -1 ? '' : guest.slice(at);
-  // Array.from splits by code point, so an emoji or accented first letter is not cut in half.
-  const first = Array.from(local)[0] ?? '';
-  return `${first}***${domain}`;
+  return maskContact({ guest });
 }
 
 /**
@@ -44,7 +47,16 @@ export function maskGuest(guest: string): string {
  * Both sides are already trimmed.
  */
 export function sameGuest(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
+  return sameContact({ guest: a }, { guest: b });
+}
+
+/** The two counts of a contact change, each only when above 0. Neither holds a contact. */
+export function afterChange(delivery: Delivery): { sendsToOldContacts?: number; ignoredAcks?: number } {
+  const { sendsToOldContacts = 0, ignoredAcks = 0 } = delivery;
+  return {
+    ...(sendsToOldContacts > 0 ? { sendsToOldContacts } : {}),
+    ...(ignoredAcks > 0 ? { ignoredAcks } : {}),
+  };
 }
 
 function bookingAccepted(reservationId: string, status: 'pending_delivery' | 'delivered') {
@@ -59,9 +71,12 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
   // One limiter per registration, so every app (and every test app) has its own counters.
   const lookupLimiter = createLookupLimiter({ limit: lookupMissLimit, windowMs: lookupMissWindowMs, now });
 
-  /** Answer for a reservation that already has a booking: a repeat (200) or a conflict (409). */
-  async function answerExisting(reply: FastifyReply, existing: Booking, guest: string) {
-    if (!sameGuest(existing.guest, guest)) {
+  /**
+   * Answer for a reservation that already has a booking: a repeat (200) or a conflict (409). It is
+   * compared with the contact the booking has now, and a repeat never changes it.
+   */
+  async function answerExisting(reply: FastifyReply, existing: Booking, contact: Contact) {
+    if (!sameContact(existing, contact)) {
       return reply.code(409).send({
         error: 'reservation_conflict',
         message: 'This reservation already has a booking for another guest',
@@ -77,20 +92,27 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
     if (!parsed.success) {
       return reply.code(400).send({ error: 'invalid_request', message: describeZodError(parsed.error) });
     }
-    const { reservationId, guest } = parsed.data;
+    const { reservationId, channel } = parsed.data;
+    const parsedContact = parseContact(parsed.data.guest, channel);
+    if (!parsedContact.ok) return reply.code(400).send({ error: 'invalid_request', message: parsedContact.message });
+    const contact = parsedContact.contact;
+    const { guest } = contact;
+    // Only when named: a booking without a channel keeps the record it had before change 1.
+    const withChannel = channel ? { channel } : {};
 
     // Fast path for a repeat. It is not what makes the reservation unique: createBooking is.
     const existing = await store.getByReservation(reservationId);
-    if (existing) return answerExisting(reply, existing, guest);
+    if (existing) return answerExisting(reply, existing, contact);
 
     for (let i = 0; i < MAX_CODE_TRIES; i++) {
       const at = now();
       const createdAt = new Date(at).toISOString();
-      const booking: Booking = { reservationId, guest, confirmationCode: generateCode(), createdAt };
+      const booking: Booking = { reservationId, guest, ...withChannel, confirmationCode: generateCode(), createdAt };
       const delivery: Delivery = {
         messageId: crypto.randomUUID(),
         reservationId,
         guest,
+        ...withChannel,
         confirmationCode: booking.confirmationCode,
         state: 'PENDING',
         attempts: 0,
@@ -105,7 +127,7 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
       const result = await store.createBooking(booking, delivery);
       if (result.ok) return reply.code(202).send(bookingAccepted(reservationId, 'pending_delivery'));
       // A concurrent request for the same reservation won the race: answer as for a repeat.
-      if (result.reason === 'reservation_exists') return answerExisting(reply, result.booking, guest);
+      if (result.reason === 'reservation_exists') return answerExisting(reply, result.booking, contact);
       // code_taken: try again with a new code.
     }
 
@@ -113,6 +135,47 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
     return reply.code(503).send({
       error: 'code_generation_failed',
       message: `No free confirmation code after ${MAX_CODE_TRIES} tries, please retry`,
+    });
+  });
+
+  app.put<{ Params: { reservationId: string } }>('/bookings/:reservationId/contact', async (request, reply) => {
+    const parsed = changeContactBody.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'invalid_request', message: describeZodError(parsed.error) });
+    }
+    const parsedContact = parseContact(parsed.data.guest, parsed.data.channel);
+    if (!parsedContact.ok) return reply.code(400).send({ error: 'invalid_request', message: parsedContact.message });
+    const next = parsedContact.contact;
+    const { reservationId } = request.params;
+    const notFound = () => reply.code(404).send({ error: 'not_found', message: 'Unknown reservation' });
+    // No booking can have such an id, so the store is not asked.
+    if (!RESERVATION_ID.test(reservationId)) return notFound();
+
+    // One write decides it all: same contact, already delivered, or a change. A read before it could
+    // be stale by the time of the write, because an ack or another change can land in between. So
+    // this handler reads nothing else, before or after: the result holds all the answer needs.
+    const result = await store.changeContact(reservationId, now(), (current) =>
+      sameContact(current, next) ? null : next,
+    );
+    if (!result.ok) {
+      if (result.reason === 'not_found') return notFound();
+      return reply
+        .code(409)
+        .send({ error: 'already_delivered', message: 'This booking is already delivered, its contact cannot change' });
+    }
+    const { delivery, changed } = result;
+    if (changed) {
+      request.log.info(
+        { reservationId, messageId: delivery.messageId, attempts: delivery.attempts },
+        'contact changed',
+      );
+    }
+    // Built field by field: the delivery holds the code and the contact.
+    return reply.code(200).send({
+      reservationId,
+      status: delivery.state === 'DELIVERED' ? 'delivered' : 'pending_delivery',
+      changed,
+      links: { delivery: `/bookings/${reservationId}/delivery` },
     });
   });
 
@@ -132,6 +195,8 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
       deliveredAt: delivery.deliveredAt,
       // Same format as the other times. Once delivered there is no next attempt.
       nextAttemptAt: delivery.state === 'DELIVERED' ? null : new Date(delivery.nextAttemptAt).toISOString(),
+      // Only above 0, so a booking whose contact never changed has the body it had before change 1.
+      ...afterChange(delivery),
       history: delivery.history.map((h) => ({
         attempt: h.attempt,
         sentAt: h.sentAt,
@@ -173,7 +238,9 @@ export const bookingRoutes: FastifyPluginAsync<BookingRoutesOptions> = async (
     return reply.code(200).send({
       confirmationCode: booking.confirmationCode,
       reservationId: booking.reservationId,
-      guest: maskGuest(booking.guest),
+      guest: maskContact(booking),
+      // Only when the booking has one, so a booking without a channel keeps today's body.
+      ...(booking.channel ? { channel: booking.channel } : {}),
       createdAt: booking.createdAt,
       delivery: { status: delivery.state, attempts: delivery.attempts, deliveredAt: delivery.deliveredAt },
     });
