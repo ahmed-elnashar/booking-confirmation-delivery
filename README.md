@@ -32,10 +32,10 @@ Recorded on `v1.2`, before change 1. Change 1 is described below.
 
 | What was checked | Result |
 |---|---|
-| Automated tests (`npm test`) | 429 pass with no database. 472 pass with a Postgres at hand: 43 more, for the optional Postgres store. On `main` these were 341 and 370 |
+| Automated tests (`npm test`) | 431 pass with no database. 474 pass with a Postgres at hand: 43 more, for the optional Postgres store. On `main` these were 341 and 370 |
 | Scenarios against real processes, with `curl` | 15 of 15 pass, and again on this branch. One of them kills the server with `kill -9` in the middle of a send |
-| Change 1: scenarios against real processes, with `curl` | 15 of 15 pass, 143 checks: SMS and email, a change while the old contact is off, a late ack from the old contact, a change back, a restart after a change, a `v1.3` store file, two servers on Postgres |
-| Change 1: an ack and a contact change at the same moment | 100 rounds in a test and 20 rounds over real HTTP. Every round ended in one of the two allowed results, never in both and never in neither (real run: ack first 2, change first 18) |
+| Change 1: scenarios against real processes, with `curl` | 15 of 15 pass, 144 checks: SMS and email, a change while the old contact is off, a late ack from the old contact, a change back, a restart after a change, a `v1.3` store file, two servers on Postgres |
+| Change 1: an ack and a contact change at the same moment | 100 rounds in a test and 20 rounds over real HTTP. Every round ended in one of the two allowed results, never in both and never in neither (real run: ack first 6, change first 14) |
 | Change 1: the case I cannot close, forced | 40 bookings, each with its old contact in a random device mode (31 of the 40 in a fault mode), and a contact change 400 ms after each booking. 26 changed before the ack. In 13 of those 26 the old contact had already shown the code, so the guest saw it on both. The script makes this case happen. It is not a rate for real guests |
 | Chaos run, default file store | 500 of 500 delivered, each shown once, 706 copies on the wire. p50 2,453 ms, p95 8,442 ms |
 | Chaos run, optional Postgres store | 500 of 500 delivered, each shown once, 764 copies on the wire. p50 1,085 ms, p95 4,558 ms |
@@ -43,7 +43,7 @@ Recorded on `v1.2`, before change 1. Change 1 is described below.
 | Check of the books after each chaos run | 0 problems on both stores: one delivery per booking, unique codes, no orphans |
 
 One laptop. The chaos and healthy rows are from code commit `e18e58a` on `main`. The test counts
-and the change 1 rows are from code commit `802aa15` on this branch. The times are from booking to
+and the change 1 rows are from code commit `7e1a83a` on this branch, the last commit that changes code. The times are from booking to
 delivered: p50 is the median, p95 is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
 off. The healthy row shows the server's own speed. Detail and how to run it again:
 [docs/QA.md](docs/QA.md).
@@ -64,9 +64,8 @@ My approach in 5 lines:
 
 1. A contact is now a channel, SMS or email, plus an address. Old requests without a channel work
    as before.
-2. The guest changes the contact with one new call, `PUT /bookings/:reservationId/contact`. It is
-   one write: the booking and its delivery get the new contact together, and the next send goes to
-   the new contact at once.
+2. The guest changes the contact with one new call. It is one write: the booking and its delivery
+   get the new contact together, and the next send goes to the new contact at once.
 3. It stays one delivery with one message id and one code. So a device that already has the message
    does not show it again, also when the guest changes back.
 4. Every ack says which send it answers. An ack for a send from before the change is ignored, so
@@ -81,8 +80,8 @@ console row going from `a***@example.com` to `+***67`, the two simulated inboxes
 `ignoredAcks`, and `DELIVERED`. Click it for the full-size video
 ([change-1.mp4](docs/demo/change-1.mp4)).
 
-Recorded on code commit `802aa15` of this branch, then cut and captioned. The commits after it
-change documents only. In this take the email inbox had already shown the code before the change,
+Recorded on code commit `802aa15` of this branch, then cut and captioned. One later code commit,
+`7e1a83a`, adds a log line that the clip does not show. In this take the email inbox had already shown the code before the change,
 so the clip also shows the second limit of line 5.
 
 The design is decision 17 in [docs/DESIGN.md](docs/DESIGN.md), the calls are in
@@ -209,10 +208,10 @@ STORE=pg docker compose --profile pg up --build                   # the same on 
 **Tests and checks.** The three I ran before every merge:
 
 ```bash
-npm test             # 429 tests, about 11 seconds
+npm test             # 431 tests, about 11 seconds
 npm run typecheck
 npm run lint
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm test    # all 472
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm test    # all 474
 ```
 
 Other endpoints: `GET /health` and `GET /metrics` (counts, p50 and p95). Every setting is an env
@@ -336,8 +335,10 @@ code. Both worked from [docs/PROTOCOL.md](docs/PROTOCOL.md), and the first end t
 
 **Change 1**
 
-Built the same way, from a written plan that I reviewed with a second reviewer before any code.
-Where it went wrong:
+Built the same way, from a written plan that I reviewed with a second AI session as reviewer
+before any code. My own decisions: an ack from the old contact is ignored, the full build, one ack
+token format, no auth on the change route, the demo clip. The second AI session proposed five more
+changes that I approved. Both lists are in [docs/AI.md](docs/AI.md). Where it went wrong:
 
 - The ack route had a real bug while its tests were green: half of its decision came from a value
   read before the store write, so a contact change in between would have let the old contact's
@@ -409,5 +410,5 @@ machines did.
 [docs/QA.md](docs/QA.md) has the detail: the test levels, the 15 scenarios with their checks, the
 chaos tables for both stores, the recorded walks in a real browser, a table of what the QA found,
 and the 15 scenarios of change 1. CI runs two jobs on every pull request: the default one with the
-`pg` package deleted (429 tests), and an optional one with a Postgres service (472), which fails
+`pg` package deleted (431 tests), and an optional one with a Postgres service (474), which fails
 if any test is skipped.

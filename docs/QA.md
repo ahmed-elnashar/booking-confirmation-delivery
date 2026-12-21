@@ -7,17 +7,17 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 472 tests, all green, 12 to 17 seconds, when a Postgres is at hand
-(`TEST_DATABASE_URL`). Without one it is 429, in about 11 seconds: the 43 tests of the Postgres
-store are skipped, the rest is the same. These are the numbers of the branch `change-1`, commit `802aa15`. On `main` they
-were 370 and 341, and section 6 says what the 102 new tests cover. CI runs two jobs on every pull request: the default one with the `pg` package
+`npm test`: 474 tests, all green, 12 to 17 seconds, when a Postgres is at hand
+(`TEST_DATABASE_URL`). Without one it is 431, in about 11 seconds: the 43 tests of the Postgres
+store are skipped, the rest is the same. These are the numbers of the branch `change-1`, code commit `7e1a83a`. On `main` they
+were 370 and 341, and section 6 says what the 104 new tests cover. CI runs two jobs on every pull request: the default one with the `pg` package
 deleted, and an optional one with a Postgres service, which fails if any test is skipped.
 The server does not start without its secrets, so every scenario below runs with random ones.
 
 | Level | Files | Tests | What it covers |
 |---|---|---|---|
 | `test/unit` | 14 | 274 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
-| `test/integration` | 12 | 156 | The HTTP API of the server in one process, without sockets. |
+| `test/integration` | 12 | 158 | The HTTP API of the server in one process, without sockets. |
 | `test/guest-sim` | 2 | 24 | The simulated device and its page. |
 | `test/e2e` | 4 | 18 | Server and simulator on real sockets, short real timings, no fake timers. |
 
@@ -466,20 +466,21 @@ Found by running the real thing, after the unit tests and two code reviews were 
 
 ## 6. Change 1: SMS or email, and a contact change
 
-Everything in this section was measured on code commit `802aa15` of the branch `change-1`. The commits
-after it change documents only.
+The tests and the scenarios in this section were measured on code commit `7e1a83a` of the branch
+`change-1`. The commits after it change documents only. The two browser passes ran one code commit
+earlier, on `802aa15`: the commit between them adds one log line and changes nothing a page shows.
 
 ### Automated tests
 
-`npm test` on this branch: 472 tests with a Postgres at hand, 429 without (43 skipped, all of them
-for the Postgres store). On `main` it was 370 and 341. Change 1 added 102 tests and changed one
+`npm test` on this branch: 474 tests with a Postgres at hand, 431 without (43 skipped, all of them
+for the Postgres store). On `main` it was 370 and 341. Change 1 added 104 tests and changed one
 line of one existing test (`test/unit/channel.test.ts`, line 46: the ack token in that test now
 carries the number of its send).
 
 | Level | Files | Tests | New | What the new ones cover |
 |---|---|---|---|---|
 | `test/unit` | 14 | 274 | 62 | The contact rules. The ack token with its send number, and the old format read as send 0. `changeContact` on all three stores (the same 10 cases on each, plus the file and Postgres ones). Backoff and `stuck` after a change. The books check. |
-| `test/integration` | 12 | 156 | 32 | The contact change route, the acks after a change (also A, B, A), the cap on ignored acks, the dispatcher and the "online" call after a change, the read routes and the ops views. One test reads the real log and every ops answer over one long story. |
+| `test/integration` | 12 | 158 | 34 | The contact change route, the acks after a change (also A, B, A), the cap on ignored acks, the log line for an old send's ack after the delivery is complete, the dispatcher and the "online" call after a change, the read routes and the ops views. One test reads the real log and every ops answer over one long story. |
 | `test/guest-sim` | 2 | 24 | 2 | The channel in the inbox item. |
 | `test/e2e` | 4 | 18 | 6 | Six stories on real sockets. One has 30 bookings with random device modes and one contact change each, with a fixed seed (`E6_SEED=<number>` tries another). |
 
@@ -491,17 +492,19 @@ Two tests are about one moment in time, and each was checked by breaking the cod
 - **The contact change decides inside the store write** (I3b): a store whose read methods lie.
   The route must answer from the real state and must not call any read method.
 
-Eight times I broke the code on purpose and saw a test fail: the ack decision on a value read
+Eleven times I broke the code on purpose and saw a test fail: the ack decision on a value read
 before the write, the "online" call without its second look at the guest, the contact change
 route in three ways (the compare on a read before the write, the delivered check on a read before
 the write, no compare at all), a contact written into a log line, a contact printed in full by the
-books check, and the books check without the code compare on an old contact's copy.
+books check, the books check without the code compare on an old contact's copy, and the log line
+for a late old ack in three ways (no second read, a second read every time, a line for every
+repeat ack).
 
 ### Scenarios against real processes
 
 Same method as section 2: a fresh server and a fresh device simulator as two real processes, `curl`
-only, and the verdict is written by the checks. Run: commit `802aa15`, 2026-12-21 14:04:51 EET to 14:06:41 EET.
-Result: 15 of 15 PASS, 143 of 143 checks.
+only, and the verdict is written by the checks. Run: commit `7e1a83a`, 2026-12-21 14:59:20 EET to 15:01:53 EET.
+Result: 15 of 15 PASS, 144 of 144 checks.
 
 | Scenario | Checks | Verdict |
 |---|---|---|
@@ -519,7 +522,7 @@ Result: 15 of 15 PASS, 143 of 143 checks.
 | C12 An ack and a change at the same moment | 4 | PASS |
 | C13 A store file made by v1.3 | 10 | PASS |
 | C14 Postgres: a contact change with two server processes | 12 | PASS |
-| C15 The count of the two-contact case | 9 | PASS |
+| C15 The count of the two-contact case | 10 | PASS |
 
 ### C01 SMS booking, happy path
 
@@ -634,7 +637,7 @@ Contact A shows the code but its ack is lost. The guest changes to B, which is o
 | A displayed | `1` | `1` | PASS |
 | A received the message again after the change back (received > 1) | `yes` | `yes` | PASS |
 | B received | `0` | `0` | PASS |
-| the message id is the same as at the start | `1f1db17e-62d5-471e-8ef8-ae4328f76bc3` | `1f1db17e-62d5-471e-8ef8-ae4328f76bc3` | PASS |
+| the message id is the same as at the start | `6a56be67-dafd-484e-9bfe-23c114674adb` | `6a56be67-dafd-484e-9bfe-23c114674adb` | PASS |
 | A holds one message | `1` | `1` | PASS |
 | confirmation code never appears in the server log | `0` | `0` | PASS |
 | no full contact appears in the server log | `0` | `0` | PASS |
@@ -714,10 +717,10 @@ The contact is changed while nothing can be delivered, then the server is killed
 |---|---|---|---|
 | rounds that ended in a result that is not allowed | `0` | `0` | PASS |
 | rounds in total | `20` | `20` | PASS |
-| delivered equals the rounds the ack won | `2` | `2` | PASS |
+| delivered equals the rounds the ack won | `6` | `6` | PASS |
 | no full contact appears in the server log | `0` | `0` | PASS |
 
-In this run: the ack came first in 2 rounds, the change came first in 18, and 0 rounds ended any
+In this run: the ack came first in 6 rounds, the change came first in 14, and 0 rounds ended any
 other way. The split depends on timing and differs from run to run. The rule is that the last
 number is 0. The exact proof is the automated test with 100 rounds (I9).
 
@@ -770,6 +773,7 @@ Two server processes share one Postgres database, and both dispatchers run. Part
 | devices that show any message more than once | `0` | `0` | PASS |
 | shown on two contacts is not above the number changed | `yes` | `yes` | PASS |
 | every delivery with an ignored ack is one that was shown on two contacts | `yes` | `yes` | PASS |
+| changed bookings with a slow old contact whose late ack has its log line | `8` | `8` | PASS |
 | confirmation code never appears in the server log | `0` | `0` | PASS |
 | no full contact appears in the server log | `0` | `0` | PASS |
 
@@ -785,6 +789,7 @@ booking.
   So the 13 are the old contacts that take the message and then lose the ack or ack late.
 - Deliveries with a counted ignored ack: 0. The new contact was online and acked first, and an
   ack for an old send that arrives after that is not counted (see [NOT-BUILT.md](NOT-BUILT.md)).
+  It is logged: 8 such log lines in this run, for 8 bookings, the ones with a slow old contact.
 
 This is not a rate for real guests. It is what this script produces with its own mix of faults and
 its 400 ms wait. It shows that the case exists, that every device still shows a message at most
@@ -792,14 +797,14 @@ once, and that the case can be counted.
 
 ### The older scenarios, again on this branch
 
-A copy of the 15 scenarios of section 2 (S01 to S15) was run against commit `802aa15`, to see that
+A copy of the 15 scenarios of section 2 (S01 to S15) was run against commit `7e1a83a`, to see that
 change 1 broke nothing: 15 of 15 PASS, 118 of 118 checks. The evidence of section 2 itself is
 unchanged and still from `e18e58a`.
 
 ### The console in a real browser, while a contact changes
 
 The console page was not changed for change 1. This pass checks that it still tells the truth and
-leaks nothing. A browser (Chromium, driven with Playwright, 1440 by 900) had the console open while
+leaks nothing. It ran on code commit `802aa15`, one code commit before the last one. A browser (Chromium, driven with Playwright, 1440 by 900) had the console open while
 the story of C04 ran with `curl`: a booking by email to a device that is off, then a change to a
 phone number. Recorded as a 72.6 second video, with a Playwright trace of the rehearsal.
 
@@ -831,7 +836,9 @@ recorded a third.
 
 [docs/demo/change-1.mp4](demo/change-1.mp4), 40.5 seconds, 1440 by 900, and a GIF of it (960 wide,
 2.4 MB). Recorded in one take by the same kind of browser session, on code commit `802aa15`, then
-cut and captioned by me with the script of the first video.
+cut and captioned by me with the script of the first video. The code commit after it adds one log
+line that this take never reaches: all four acks of its email inbox arrive before the delivery is
+complete.
 
 What the take did, with the values of that take:
 
@@ -879,5 +886,5 @@ What is not as it looks:
 | The report of the session that built the routes | The books check printed full contacts in its problem lines. True since `v1.3`, and now a phone number too | Fixed: masked, with a test over every kind of problem that names a device or a guest |
 | Debate review before the push | In the books check a copy on an old contact was counted as expected without comparing its code | Fixed: another code there is `device_code_mismatch`, with a test |
 | My own evidence run | A clean-up command stopped on a file pattern with no match, so the run did not start and the old results stayed on disk | Noticed because the commit in the results was the old one. Run again |
-| Scenario C15 | 8 old contacts acked late, after the new contact had completed the delivery. None of those acks was counted or logged | Not fixed. Listed under NOT BUILT |
+| Scenario C15 | The slow old contacts acked late, after the new contact had completed the delivery. None of those acks was counted or logged | Fixed in part: such an ack now gets one log line, with two tests, and C15 checks it. It is still not counted. That part is under NOT BUILT |
 | The browser pass | Four of its six screenshots were the same image, and the first two takes of its video had the guest's email in a caption | One screenshot kept, third take used |

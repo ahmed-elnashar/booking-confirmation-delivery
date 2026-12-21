@@ -130,8 +130,8 @@ before a commit, and the QA scenarios run against real processes with curl.
 ## Change 1
 
 The requirement change (SMS or email, and a contact change before the ack) was built the same way,
-on the branch `change-1`. An AI session wrote a plan first. I reviewed it with a second reviewer
-and changed it before any code was written.
+on the branch `change-1`. An AI session wrote a plan first. I reviewed it with a second AI
+session as reviewer, and the plan was changed before any code was written.
 
 | Role | Tool | What it did |
 |---|---|---|
@@ -141,20 +141,39 @@ and changed it before any code was written.
 | Reviewers | Claude and Codex, as a debate | One round on the branch before anything was pushed, one on the pull request |
 | UI tester | Claude Sonnet 5.5 driving Playwright | Watched the console in a real browser while a contact changed |
 
-**Where I changed the AI plan**
+**Who decided what**
 
-- The AI wanted two ack token formats, so that no existing test line would change. I chose one
-  format: every ack carries the number of its send. One existing test line changed, and the pull
-  request lists it with the reason.
+My own decisions:
+
+- An ack from the old contact is ignored. Only the new contact can complete the delivery.
+- The full build, not a short version: all tests, all scenarios, the browser pass, two review
+  rounds.
+- One ack token format: every ack carries the number of its send. The plan wanted two formats, so
+  that no existing test line would change. One existing test line changed, and the pull request
+  lists it with the reason.
+- No auth on the contact change route. It has the same trust as `POST /bookings`, and that is
+  written down as an assumption and as not built.
+- The demo clip of change 1.
+
+Proposed by the second AI session, and approved by me:
+
 - `channel` is required on the contact change. Only the old booking body may leave it out.
 - The count of ignored acks stops at 100. An old contact can repeat its ack without end, and every
   count was a store write.
-- The limit of "to the new contact only" is said directly, in the 5 lines, in the assumptions and
-  in decision 17. The AI's first sentence about it was also wrong, and I corrected it.
+- The corrected sentence on `SEND_TIMEOUT_MS`. The first one said an open send can arrive for at
+  most that long after the change. It ends within that time of its own start.
+- The test that the contact change route reads nothing before its write.
 - The number from the count scenario stays out of the 5 lines. The script forces that case, so the
   number is not a rate.
-- A `channel` that is not `sms` or `email` stays a `400`, and the books check stops printing full
-  contacts, which it had done since `v1.3`.
+
+Also decided at the checkpoints:
+
+- The limit of "to the new contact only" is said directly: in the 5 lines, in the assumptions and
+  in decision 17.
+- A `channel` that is not `sms` or `email` stays a `400`.
+- The books check stops printing full contacts, which it had done since `v1.3`.
+- An ack for an old send that lands after the delivery is complete gets a log line. Before, it was
+  a silent `204`.
 
 **Where the AI was wrong**
 
@@ -163,7 +182,7 @@ and changed it before any code was written.
   half of that decision from a value read before the write. A contact change that landed in
   between would have let the old contact's ack complete the delivery: the case this change exists
   to stop. No test covered that window. The plan had none, and my review of the plan and the second
-  reviewer's did not ask for one. The orchestrator found it by reading the diff. There is now a
+  AI session's did not ask for one. The orchestrator found it by reading the diff. There is now a
   test for that window, and it fails without the fix.
 - **Two sessions edited existing test lines** to make room for their own tests, without being
   asked. Both were put back. The rule for this branch is: no line of an existing test changes,
