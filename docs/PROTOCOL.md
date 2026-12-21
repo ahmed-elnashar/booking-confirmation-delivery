@@ -174,6 +174,7 @@ Request: `{ "messageId": "...", "ackToken": "..." }`
 |---|---|
 | Token is right, delivery was PENDING or IN_FLIGHT | `204`, the delivery becomes DELIVERED |
 | Token is right, delivery was already DELIVERED | `204`, nothing changes |
+| Token is right, delivery was already DELIVERED, and the token is for a send made before the last contact change | `204`, nothing changes and nothing is counted. One line is logged |
 | Token is right, but it is for a send made before the last contact change, delivery not DELIVERED yet | `204`, the delivery is **not** completed. `ignoredAcks` goes up by 1 and one line is logged |
 | Token is wrong or missing | `401` `{ "error": "invalid_ack_token" }` |
 | Token is right but the message is unknown | `404` `{ "error": "not_found" }` |
@@ -197,7 +198,11 @@ change 1 has no number and counts as send 0.
 - `ignoredAcks` stops at 100 (`IGNORED_ACKS_LIMIT`). Such an ack can be repeated without end, and
   every count is a store write. After 100 the ack is still answered `204` and still logged, and
   nothing is written.
-- The log line holds the `messageId`, the `reservationId` and the two numbers, never a contact.
+- `ignoredAcks` counts only while the delivery is not DELIVERED. An ack for an old send that lands
+  after the delivery is complete writes nothing. It gets one log line of its own,
+  `ack for a send before the last contact change, after the delivery was complete`, so the person
+  on call can still see that an earlier contact answered.
+- Both log lines hold the `messageId`, the `reservationId` and the two numbers, never a contact.
 
 ### POST /devices/:guest/online
 

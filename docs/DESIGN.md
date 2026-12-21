@@ -196,6 +196,8 @@ contact is an address plus an optional channel. A booking without a channel is w
   earlier contact got the code. The count stops at 100. After that the ack is still answered and
   logged, but nothing is written, so a contact that repeats its ack cannot make the store write
   without end.
+  The count runs only while the delivery is open. An ack for an old send that lands after the
+  delivery is complete gets one log line and no write.
 - A token in the format from before change 1 is read as send 0. So a message that is on the wire
   during a deploy still completes, unless its contact changes in that time.
 

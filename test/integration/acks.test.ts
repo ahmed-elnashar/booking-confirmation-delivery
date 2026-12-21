@@ -196,6 +196,87 @@ describe('POST /acks', () => {
     expect(ignoredLines[0]).not.toContain('ana@example.com');
   });
 
+  const LATE_OLD_ACK = '"msg":"ack for a send before the last contact change, after the delivery was complete"';
+
+  it('an ack for an old send that lands after DELIVERED: 204, one log line with no contact, nothing written or counted', async () => {
+    const store = new MemoryStore();
+    const lines: string[] = [];
+    const app = buildServer({
+      config: testConfig,
+      store,
+      now: () => NOW,
+      logger: true,
+      logWrite: (line) => lines.push(line),
+    });
+    apps.push(app);
+    await addDelivery(store, 1, {
+      state: 'DELIVERED',
+      sendsToOldContacts: 2,
+      attempts: 3,
+      deliveredAt: '2026-12-20T17:00:04.000Z',
+    });
+    const before = await store.getDelivery('msg-1');
+    const getDelivery = vi.spyOn(store, 'getDelivery');
+
+    // Send 2 went to an old contact. Send 3 went to the contact that completed the delivery.
+    expect((await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 2) })).statusCode).toBe(204);
+    expect((await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 3) })).statusCode).toBe(204);
+
+    // One read per ack: the first read already said DELIVERED, so there is no second one.
+    expect(getDelivery).toHaveBeenCalledTimes(2);
+    expect(await store.getDelivery('msg-1')).toEqual(before);
+    expect(before).not.toHaveProperty('ignoredAcks');
+    const late = lines.filter((line) => line.includes(LATE_OLD_ACK));
+    expect(late).toHaveLength(1);
+    expect(JSON.parse(late[0]!)).toMatchObject({
+      reservationId: 'R1',
+      messageId: 'msg-1',
+      attempt: 2,
+      sendsToOldContacts: 2,
+    });
+    expect(late[0]).not.toContain('ana@example.com');
+    expect(lines.some((line) => line.includes('"msg":"ack from an old contact ignored"'))).toBe(false);
+  });
+
+  it("the same when the delivery is completed between the ack route's read and its write: the route reads again and logs", async () => {
+    // The first read is from before the contact change and before the new contact's ack.
+    class StaleFirstRead extends MemoryStore {
+      private reads = 0;
+      override async getDelivery(messageId: string) {
+        const delivery = await super.getDelivery(messageId);
+        if (!delivery || ++this.reads > 1) return delivery;
+        const stale = { ...delivery, state: 'IN_FLIGHT' as const, deliveredAt: null };
+        delete stale.sendsToOldContacts;
+        return stale;
+      }
+    }
+    const store = new StaleFirstRead();
+    const lines: string[] = [];
+    const app = buildServer({
+      config: testConfig,
+      store,
+      now: () => NOW,
+      logger: true,
+      logWrite: (line) => lines.push(line),
+    });
+    apps.push(app);
+    await addDelivery(store, 1, {
+      state: 'DELIVERED',
+      sendsToOldContacts: 1,
+      attempts: 2,
+      deliveredAt: '2026-12-20T17:00:04.000Z',
+    });
+
+    expect((await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 1) })).statusCode).toBe(204);
+
+    const late = lines.filter((line) => line.includes(LATE_OLD_ACK));
+    expect(late).toHaveLength(1);
+    expect(JSON.parse(late[0]!)).toMatchObject({ attempt: 1, sendsToOldContacts: 1 });
+    const actual = await MemoryStore.prototype.getDelivery.call(store, 'msg-1');
+    expect(actual).toMatchObject({ state: 'DELIVERED' });
+    expect(actual).not.toHaveProperty('ignoredAcks');
+  });
+
   it('an old ack and a new ack at the same moment: delivered once, the old one counted or not, never an error', async () => {
     const { app, store } = await setup();
     await addDelivery(store, 1, { sendsToOldContacts: 1, attempts: 2 });

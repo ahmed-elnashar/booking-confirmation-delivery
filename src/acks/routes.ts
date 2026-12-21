@@ -73,6 +73,19 @@ export const ackRoutes: FastifyPluginAsync<AckRoutesOptions> = async (app, { sto
         { reservationId: delivered.reservationId, messageId, attempts: delivered.attempts },
         'confirmation delivered',
       );
+      return reply.code(204).send();
+    }
+    // One thing is worth a log line here: the ack is for a send made before the last contact
+    // change. Nothing is written and nothing is counted, the delivery is complete. A contact cannot
+    // change after DELIVERED, so the first read is exact if it already said DELIVERED. If the
+    // delivery was completed between that read and the write, read it once more.
+    const complete = delivery.state === 'DELIVERED' ? delivery : await store.getDelivery(messageId);
+    const finalBase = complete?.sendsToOldContacts ?? 0;
+    if (finalBase > 0 && n <= finalBase) {
+      request.log.info(
+        { reservationId: delivery.reservationId, messageId, attempt: n, sendsToOldContacts: finalBase },
+        'ack for a send before the last contact change, after the delivery was complete',
+      );
     }
     return reply.code(204).send();
   });
