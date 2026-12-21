@@ -4,9 +4,25 @@
 /** PENDING: waiting for its next try. IN_FLIGHT: sent, waiting for the ack. DELIVERED: acked, final. */
 export type DeliveryState = 'PENDING' | 'IN_FLIGHT' | 'DELIVERED';
 
+/** How the code reaches the guest. Both are simulated: see docs/PROTOCOL.md, section 2. */
+export type Channel = 'sms' | 'email';
+
+/**
+ * Where the code goes: an address and, since change 1, a channel.
+ * No `channel` means a contact from before change 1: any text, sent as before, never checked.
+ * With a channel the address is stored cleaned: a phone number as `+` and digits, an email lowercased.
+ */
+export interface Contact {
+  guest: string;
+  channel?: Channel;
+}
+
 export interface Booking {
   reservationId: string;
+  /** The address of the contact the booking has now. A contact change replaces it. */
   guest: string;
+  /** Missing on a contact without a channel. */
+  channel?: Channel;
   /** 5 characters, a-z and 0-9, unique across all bookings. */
   confirmationCode: string;
   /** ISO 8601 timestamp. */
@@ -36,10 +52,17 @@ export interface Delivery {
   /** Stable id of the message. It is the same on every retry, the device uses it to drop repeats. */
   messageId: string;
   reservationId: string;
+  /** Same contact as the booking, always: both change in one store write (changeContact). */
   guest: string;
+  /** Missing on a contact without a channel. */
+  channel?: Channel;
   confirmationCode: string;
   state: DeliveryState;
-  /** Number of sends started so far. */
+  /**
+   * Number of sends started so far. It is also the number of a send: the first send is 1. It never
+   * goes down and a contact change does not reset it, because the guards against a late result of
+   * an older send compare it.
+   */
   attempts: number;
   /** Epoch ms. A PENDING delivery is due when nextAttemptAt <= now. */
   nextAttemptAt: number;
@@ -57,9 +80,23 @@ export interface Delivery {
    * Cleared when the delivery leaves IN_FLIGHT. Missing or null means not set.
    */
   wokenAt?: number | null;
+  /**
+   * The value of `attempts` at the last contact change. Missing or 0: no send ever went to an old
+   * contact. A send with a number at or below it was for an old contact, and its ack does not count.
+   * Backoff and the stuck rule count only the sends above it.
+   */
+  sendsToOldContacts?: number;
+  /**
+   * How many valid acks were ignored because they were for a send to an old contact. Missing: none.
+   * It stops at IGNORED_ACKS_LIMIT: later ones are still answered and logged, but nothing is written.
+   */
+  ignoredAcks?: number;
 }
 
 export const HISTORY_LIMIT = 50;
+
+/** An old contact can repeat its ack without end, and every count is a store write. So it stops here. */
+export const IGNORED_ACKS_LIMIT = 100;
 
 export type CreateBookingResult =
   | { ok: true }
@@ -76,9 +113,20 @@ export interface DeliveryExpectation {
   attempts?: number;
 }
 
+/** What updateDelivery may change. The contact and sendsToOldContacts only change through changeContact. */
 export type DeliveryPatch = Partial<
-  Omit<Delivery, 'messageId' | 'reservationId' | 'guest' | 'confirmationCode' | 'createdAt'>
+  Omit<
+    Delivery,
+    'messageId' | 'reservationId' | 'guest' | 'channel' | 'confirmationCode' | 'createdAt' | 'sendsToOldContacts'
+  >
 >;
+
+export type ChangeContactResult =
+  /** changed false: it is the contact the booking already has. Nothing was written. */
+  | { ok: true; changed: boolean; delivery: Delivery }
+  | { ok: false; reason: 'not_found' }
+  /** The ack was first: the code is delivered, to the contact the booking has. Nothing was written. */
+  | { ok: false; reason: 'already_delivered'; delivery: Delivery };
 
 /**
  * The only way to read or write state. Every method is async, as if it was real I/O.
@@ -116,6 +164,25 @@ export interface Store {
     expect: DeliveryExpectation,
     update: (current: Delivery) => DeliveryPatch,
   ): Promise<Delivery | null>;
+  /**
+   * The only way to change a contact. One write, or nothing. In this order:
+   * 1. No booking for this reservation: not_found.
+   * 2. `next(current)` returns null, which means "same contact": ok with changed false. Nothing is
+   *    written, also when the delivery is DELIVERED.
+   * 3. The delivery is DELIVERED: already_delivered. Nothing is written.
+   * 4. Otherwise the booking and the delivery get the contact that `next` returned (a missing
+   *    channel removes the stored one), and the delivery gets: state PENDING, nextAttemptAt = now,
+   *    leaseUntil = null, wokenAt = null, stuck = false, sendsToOldContacts = attempts.
+   * attempts, messageId, confirmationCode, createdAt, history and ignoredAcks never change here.
+   * A send to the old contact that is open at that moment is not stopped: it still ends, its result
+   * is written to the history, and its ack does not count.
+   * `next` must be a pure, synchronous function. It gets a copy.
+   */
+  changeContact(
+    reservationId: string,
+    now: number,
+    next: (current: Contact) => Contact | null,
+  ): Promise<ChangeContactResult>;
   listDeliveries(): Promise<Delivery[]>;
   /** Waits for writes in progress to finish. */
   close(): Promise<void>;

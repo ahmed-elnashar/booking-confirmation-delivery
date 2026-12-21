@@ -1,4 +1,13 @@
-import type { Booking, CreateBookingResult, Delivery, DeliveryExpectation, DeliveryPatch, Store } from '../types';
+import type {
+  Booking,
+  ChangeContactResult,
+  Contact,
+  CreateBookingResult,
+  Delivery,
+  DeliveryExpectation,
+  DeliveryPatch,
+  Store,
+} from '../types';
 import { StoreState } from './state';
 
 export interface MemoryStoreOptions {
@@ -101,6 +110,15 @@ export class MemoryStore implements Store {
       draft.deliveries.set(messageId, next);
       return { result: structuredClone(next), changed: true };
     });
+  }
+
+  // Change 1, not built yet: the store lane replaces this.
+  changeContact(
+    _reservationId: string,
+    _now: number,
+    _next: (current: Contact) => Contact | null,
+  ): Promise<ChangeContactResult> {
+    return Promise.reject(new Error('changeContact is not built yet'));
   }
 
   listDeliveries(): Promise<Delivery[]> {
