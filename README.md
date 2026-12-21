@@ -74,6 +74,17 @@ My approach in 5 lines:
 5. Two limits I cannot remove. A send that had already started can still reach the old contact.
    And if the old contact had already shown the code, the guest sees it on both.
 
+[![Change 1: a contact change before the ack, in the console, the simulated inboxes and the timeline](docs/demo/change-1.gif)](docs/demo/change-1.mp4)
+
+40 seconds: a booking by email whose acks are late, the contact change to SMS with one call, the
+console row going from `a***@example.com` to `+***67`, the two simulated inboxes, the timeline with
+`ignoredAcks`, and `DELIVERED`. Click it for the full-size video
+([change-1.mp4](docs/demo/change-1.mp4)).
+
+Recorded on code commit `802aa15` of this branch, then cut and captioned. The commits after it
+change documents only. In this take the email inbox had already shown the code before the change,
+so the clip also shows the second limit of line 5.
+
 The design is decision 17 in [docs/DESIGN.md](docs/DESIGN.md), the calls are in
 [docs/PROTOCOL.md](docs/PROTOCOL.md), and what was measured is in the table above and in
 [docs/QA.md](docs/QA.md), section 6. The two diagrams of a contact change are in

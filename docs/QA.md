@@ -7,7 +7,7 @@ video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 472 tests, all green, about 17 seconds, when a Postgres is at hand
+`npm test`: 472 tests, all green, 12 to 17 seconds, when a Postgres is at hand
 (`TEST_DATABASE_URL`). Without one it is 429, in about 11 seconds: the 43 tests of the Postgres
 store are skipped, the rest is the same. These are the numbers of the branch `change-1`, commit `802aa15`. On `main` they
 were 370 and 341, and section 6 says what the 102 new tests cover. CI runs two jobs on every pull request: the default one with the `pg` package
@@ -826,6 +826,46 @@ Two things the pass did not show, and one it found:
 The tester's report listed six screenshots. Four of them were one and the same image, the final
 state. I kept one. Its first two takes of the video had the guest's email in a caption, so it
 recorded a third.
+
+### The demo clip of change 1
+
+[docs/demo/change-1.mp4](demo/change-1.mp4), 40.5 seconds, 1440 by 900, and a GIF of it (960 wide,
+2.4 MB). Recorded in one take by the same kind of browser session, on code commit `802aa15`, then
+cut and captioned by me with the script of the first video.
+
+What the take did, with the values of that take:
+
+| Step | Seen |
+|---|---|
+| A booking by email. The email inbox is in `slow-ack` (18 seconds), so no ack arrives in time | The console row `a***@example.com`, attempts 1 to 4 |
+| The contact change to a phone number, one `PUT /bookings/R-C1/contact` | The row is `+***67` with attempts 5 at the console's next refresh. `sendsToOldContacts` 4 |
+| The simulator page | The phone inbox: displayed 1. The email inbox: received 4 right after the change and 4 at the end, displayed 1 |
+| The timeline, while the delivery is still `PENDING` | `ignoredAcks` 1: the email inbox's first late ack |
+| The timeline at the end | `DELIVERED`, attempts 12, `ignoredAcks` 4 |
+| The console again | `R-C1 +***67 DELIVERED 12` |
+
+How the clip was checked:
+
+- Every frame, at 5 per second (203 frames), was read with text recognition (the macOS Vision
+  framework). In the 111 frames of the console and the 47 of the timeline: 0 with the full email, 0
+  with the phone number, 0 with the code, 0 with the ops token. As a control, the 45 frames of the
+  simulator page have all three, as that page should, and the console frames have the masked forms.
+- The recording session searched the page text and source at each console step for the full
+  contacts, and I searched for the code after the take: 0 matches.
+- I looked at 4 frames of the clip and 4 screenshots of the take at full size.
+
+What is not as it looks:
+
+- The email inbox is in `slow-ack`, not `lose-ack`: an inbox that loses its acks never answers, and
+  the clip has to show a late answer.
+- The email inbox had already shown the code before the change. So the clip also shows the second
+  limit: this guest saw the code in both inboxes.
+- The two calls were sent by the recording script, not typed. The caption shows the contact change
+  as the `curl` command for the same call, with the number replaced by `<phone>`.
+- The two timeline pictures are stills: the screenshots of the take, with two parts of the text
+  enlarged. No text was typed into them.
+- For about 7 seconds the live log shows the two addresses the server listens on, one of them the
+  address of my laptop on my own local network (`192.168.x.x`). The first video shows the same line.
 
 ### What QA found in change 1
 
