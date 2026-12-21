@@ -249,4 +249,42 @@ describe('reconcile', () => {
     const text = JSON.stringify(result.problems);
     for (const code of codes) expect(text).not.toContain(code);
   });
+
+  describe('change 1', () => {
+    it('a booking and a delivery with different channels is channel_mismatch', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.bookings[0] = { ...snapshot.bookings[0]!, channel: 'email' };
+      snapshot.deliveries[0] = { ...snapshot.deliveries[0]!, channel: 'sms' };
+      const result = reconcile(snapshot);
+      expect(kinds(result)).toEqual(['channel_mismatch']);
+      expect(result.problems[0]!.id).toBe('msg-1');
+    });
+
+    it('after a contact change, a copy on another device is counted as onOldContact, not as a problem', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.deliveries[0] = { ...snapshot.deliveries[0]!, sendsToOldContacts: 1 };
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'code1' }]),
+      ];
+      const result = reconcile(snapshot, devices);
+      expect(result.problems).toEqual([]);
+      expect(result.counts.onOldContact).toBe(1);
+    });
+
+    it('without a contact change, a copy on another device is still wrong_device', () => {
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'code1' }]),
+      ];
+      const result = reconcile(cleanSnapshot(), devices);
+      expect(kinds(result)).toEqual(['wrong_device']);
+      expect(result.counts).not.toHaveProperty('onOldContact');
+    });
+
+    it('a clean snapshot has no onOldContact key', () => {
+      const result = reconcile(cleanSnapshot(), cleanDevices());
+      expect(result.counts).not.toHaveProperty('onOldContact');
+    });
+  });
 });

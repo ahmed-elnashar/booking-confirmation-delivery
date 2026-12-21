@@ -12,6 +12,7 @@ const messageSchema = z.object({
   confirmationCode: z.string().min(1),
   reservationId: z.string().min(1),
   ackToken: z.string().min(1),
+  channel: z.enum(['sms', 'email']).optional(),
   attempt: z.number().int().positive(),
   sentAt: z.string(),
 });

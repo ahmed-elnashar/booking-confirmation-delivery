@@ -24,6 +24,8 @@ export interface ReconcileCounts {
   stuck: number;
   /** Messages a device shows while the store does not have them DELIVERED yet: the ack may be on its way. */
   awaitingAck: number;
+  /** Copies on the device of an old contact after a contact change: expected, so not a problem. Only set above 0. */
+  onOldContact?: number;
 }
 
 export interface ReconcileProblem {
@@ -97,6 +99,9 @@ export function reconcile(snapshot: ReconcileSnapshot, devices?: DeviceCount[]):
       if (delivery.guest !== booking.guest) {
         add('guest_mismatch', messageId, `the guest differs from the guest of booking ${reservationId}`);
       }
+      if (delivery.channel !== booking.channel) {
+        add('channel_mismatch', messageId, `the channel differs from the channel of booking ${reservationId}`);
+      }
     }
     checkState(delivery, add);
   }
@@ -121,7 +126,11 @@ export function reconcile(snapshot: ReconcileSnapshot, devices?: DeviceCount[]):
     if (delivery.stuck) counts.stuck += 1;
   }
 
-  if (devices) counts.awaitingAck = checkDevices(deliveryById, devices, add);
+  if (devices) {
+    const found = checkDevices(deliveryById, devices, add);
+    counts.awaitingAck = found.awaitingAck;
+    if (found.onOldContact > 0) counts.onOldContact = found.onOldContact;
+  }
 
   return { ok: problems.length === 0, counts, problems };
 }
@@ -152,9 +161,14 @@ function checkState(delivery: Delivery, add: AddProblem): void {
   }
 }
 
-/** Returns how many shown messages are still waiting for their ack to land. */
-function checkDevices(deliveryById: Map<string, Delivery>, devices: DeviceCount[], add: AddProblem): number {
+/** Returns how many shown messages wait for their ack to land, and how many sit on an old contact. */
+function checkDevices(
+  deliveryById: Map<string, Delivery>,
+  devices: DeviceCount[],
+  add: AddProblem,
+): { awaitingAck: number; onOldContact: number } {
   let awaitingAck = 0;
+  let onOldContact = 0;
   const timesShown = new Map<string, number>();
 
   for (const device of devices) {
@@ -175,6 +189,11 @@ function checkDevices(deliveryById: Map<string, Delivery>, devices: DeviceCount[
         continue;
       }
       if (delivery.guest !== device.guest) {
+        // After a contact change the code was also sent to the old contact. That copy is expected.
+        if ((delivery.sendsToOldContacts ?? 0) > 0) {
+          onOldContact += 1;
+          continue;
+        }
         add('wrong_device', item.messageId, `shown on the device of ${device.guest}, not on its own guest's device`);
         continue;
       }
@@ -200,5 +219,5 @@ function checkDevices(deliveryById: Map<string, Delivery>, devices: DeviceCount[
       add('missing_on_device', delivery.messageId, `DELIVERED but not shown on the device of ${delivery.guest}`);
     }
   }
-  return awaitingAck;
+  return { awaitingAck, onOldContact };
 }
