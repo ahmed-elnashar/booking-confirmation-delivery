@@ -69,7 +69,9 @@ of `POST /bookings`. Only the old body of `POST /bookings` may leave the channel
 travels in the body, never in the URL.
 
 A booking that was made without a channel is compared by its address only (the "same contact" rule
-above), so a change to that same address is "the contact the booking already has".
+above), so a change to that same address is "the contact the booking already has": the answer is
+`"changed": false`, nothing is written, and the booking does not get the channel from that request.
+It stays a booking without a channel until its address changes.
 
 | Case | Status | Body |
 |---|---|---|

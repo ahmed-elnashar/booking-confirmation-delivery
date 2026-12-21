@@ -74,3 +74,13 @@ The brief left these open, so I chose:
     the message id from the public timeline and send a valid ack, and the guest would never get the
     code. So the three secrets must be set, and the known demo values work only with an explicit
     `DEV_SECRETS=1`.
+
+## Change 1: SMS or email, and a contact change
+
+The requirement change left these open, so I chose:
+
+1. **A `channel` that is not `"sms"` or `"email"` is refused with `400`,** also `null`. Before
+   change 1 a `channel` key in the body of `POST /bookings` was ignored like every unknown key, so
+   a client that sent one by accident now gets an error. I chose the error: a guest whose channel
+   was misspelled should not get a booking that silently has no channel. A body without the key
+   means what it always meant.

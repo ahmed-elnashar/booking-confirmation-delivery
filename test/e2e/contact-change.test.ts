@@ -179,8 +179,10 @@ describe('contact change end to end', () => {
 
   it('E6 30 bookings, random device modes, one random contact change each: all delivered, no device shows a message twice, every current contact shows its message once, the books add up', async () => {
     const s = await stack();
-    // Seeded, so a failing run can be repeated: put the printed seed here in place of the clock.
-    const seed = Date.now() % 1_000_000;
+    // A fixed seed, so every run makes the same plan. E6_SEED=<number> tries another one, and a
+    // failing run prints its seed in every message.
+    const seed = Number(process.env.E6_SEED ?? 20_261_221);
+    expect(Number.isSafeInteger(seed) && seed >= 0, 'E6_SEED must be a whole number').toBe(true);
     console.log(`E6 seed ${seed}`);
     const random = mulberry32(seed);
     const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;

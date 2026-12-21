@@ -287,4 +287,42 @@ describe('reconcile', () => {
       expect(result.counts).not.toHaveProperty('onOldContact');
     });
   });
+
+  it('no problem line holds a full contact, only its mask', () => {
+    // Every kind of problem that names a device or a guest, for a phone number and for an email.
+    const phone = '+447700900123';
+    const email = 'maria.lopez@example.org';
+    const other = '+447700900999';
+    const snapshot = {
+      bookings: [booking(1, { guest: phone, channel: 'sms' }), booking(2, { guest: email, channel: 'email' })],
+      deliveries: [delivery(1, { guest: phone, channel: 'sms' }), delivery(2, { guest: email, channel: 'email' })],
+    };
+    const item = (n: number) => ({ messageId: `msg-${n}`, confirmationCode: `code${n}` });
+    const devices: DeviceCount[] = [
+      // msg-1 twice, a message the store does not know, and counters that do not add up.
+      { guest: phone, received: 1, displayed: 5, inbox: [item(1), item(1), item(9)] },
+      // msg-1 on a device that is not its guest's, with no contact change. msg-2 is on no device.
+      { guest: other, received: 0, displayed: 1, inbox: [item(1)] },
+      { guest: email, received: 0, displayed: 2, inbox: [] },
+    ];
+    const result = reconcile(snapshot, devices);
+
+    expect([...new Set(kinds(result))].sort()).toEqual([
+      'displayed_mismatch',
+      'missing_on_device',
+      'received_below_displayed',
+      'shown_twice',
+      'unknown_on_device',
+      'wrong_device',
+    ]);
+    const text = result.problems.map((p) => `${p.id} ${p.detail}`).join('\n');
+    for (const contact of [phone, other, email]) {
+      expect(text).not.toContain(contact);
+      expect(text).not.toContain(contact.replace('+', ''));
+    }
+    // The line still says which device, by its mask.
+    expect(text).toContain('+***23');
+    expect(text).toContain('+***99');
+    expect(text).toContain('m***@example.org');
+  });
 });

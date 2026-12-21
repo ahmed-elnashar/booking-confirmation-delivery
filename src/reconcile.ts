@@ -1,6 +1,7 @@
 // "Do the books add up?" A pure check of a store snapshot, and optionally of what the devices show.
 // No I/O here: scripts/reconcile.ts and scripts/chaos.ts read the data and pass it in.
 
+import { maskContact } from './contacts';
 import type { Booking, Delivery } from './types';
 
 /** What one guest's device has shown. A guest-sim DeviceView fits this shape as it is. */
@@ -161,6 +162,15 @@ function checkState(delivery: Delivery, add: AddProblem): void {
   }
 }
 
+/**
+ * A contact for a problem line. Never in full: the lines go to a terminal or a log. A device has no
+ * channel, so a phone number is told by its form. Two contacts can get the same mask, and each
+ * problem still has its own line.
+ */
+function masked(guest: string): string {
+  return maskContact(/^\+\d+$/.test(guest) ? { guest, channel: 'sms' } : { guest });
+}
+
 /** Returns how many shown messages wait for their ack to land, and how many sit on an old contact. */
 function checkDevices(
   deliveryById: Map<string, Delivery>,
@@ -175,7 +185,7 @@ function checkDevices(
     const ids = new Set<string>();
     for (const item of device.inbox) {
       if (ids.has(item.messageId)) {
-        add('shown_twice', item.messageId, `the device of ${device.guest} shows this message more than once`);
+        add('shown_twice', item.messageId, `the device of ${masked(device.guest)} shows this message more than once`);
         continue;
       }
       ids.add(item.messageId);
@@ -184,7 +194,7 @@ function checkDevices(
         add(
           'unknown_on_device',
           item.messageId,
-          `the device of ${device.guest} shows a message the store does not know`,
+          `the device of ${masked(device.guest)} shows a message the store does not know`,
         );
         continue;
       }
@@ -194,7 +204,11 @@ function checkDevices(
           onOldContact += 1;
           continue;
         }
-        add('wrong_device', item.messageId, `shown on the device of ${device.guest}, not on its own guest's device`);
+        add(
+          'wrong_device',
+          item.messageId,
+          `shown on the device of ${masked(device.guest)}, not on its own guest's device`,
+        );
         continue;
       }
       // It is on the right device, so a wrong code is its one problem, not also "missing" below.
@@ -206,17 +220,25 @@ function checkDevices(
       if (delivery.state !== 'DELIVERED') awaitingAck += 1;
     }
     if (device.displayed !== ids.size) {
-      add('displayed_mismatch', device.guest, `displayed is ${device.displayed} but ${ids.size} different messages`);
+      add(
+        'displayed_mismatch',
+        masked(device.guest),
+        `displayed is ${device.displayed} but ${ids.size} different messages`,
+      );
     }
     if (device.received < device.displayed) {
-      add('received_below_displayed', device.guest, `received ${device.received} is lower than displayed`);
+      add('received_below_displayed', masked(device.guest), `received ${device.received} is lower than displayed`);
     }
   }
 
   // Shown more than once was reported above; here only "not shown at all" is left.
   for (const delivery of deliveryById.values()) {
     if (delivery.state === 'DELIVERED' && !timesShown.has(delivery.messageId)) {
-      add('missing_on_device', delivery.messageId, `DELIVERED but not shown on the device of ${delivery.guest}`);
+      add(
+        'missing_on_device',
+        delivery.messageId,
+        `DELIVERED but not shown on the device of ${masked(delivery.guest)}`,
+      );
     }
   }
   return { awaitingAck, onOldContact };
