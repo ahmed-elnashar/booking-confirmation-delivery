@@ -15,8 +15,16 @@ export interface MemoryStoreOptions {
   latencyMs?: number;
 }
 
-/** Fields a patch may never change. */
-const READ_ONLY_FIELDS = ['messageId', 'reservationId', 'guest', 'confirmationCode', 'createdAt'] as const;
+/** Fields a patch may never change. The contact and sendsToOldContacts change only in changeContact. */
+const READ_ONLY_FIELDS = [
+  'messageId',
+  'reservationId',
+  'guest',
+  'channel',
+  'confirmationCode',
+  'createdAt',
+  'sendsToOldContacts',
+] as const;
 
 export class MemoryStore implements Store {
   private state = new StoreState();
@@ -112,13 +120,45 @@ export class MemoryStore implements Store {
     });
   }
 
-  // Change 1, not built yet: the store lane replaces this.
   changeContact(
-    _reservationId: string,
-    _now: number,
-    _next: (current: Contact) => Contact | null,
+    reservationId: string,
+    now: number,
+    next: (current: Contact) => Contact | null,
   ): Promise<ChangeContactResult> {
-    return Promise.reject(new Error('changeContact is not built yet'));
+    return this.write<ChangeContactResult>((draft) => {
+      const booking = draft.bookings.get(reservationId);
+      const messageId = draft.messageIdByReservation.get(reservationId);
+      const delivery = messageId === undefined ? undefined : draft.deliveries.get(messageId);
+      if (!booking || !delivery) return { result: { ok: false, reason: 'not_found' }, changed: false };
+
+      // The order of these checks is the contract: "same contact" wins over "already delivered".
+      const contact = next(contactOf(booking));
+      if (contact === null) {
+        return { result: { ok: true, changed: false, delivery: structuredClone(delivery) }, changed: false };
+      }
+      if (delivery.state === 'DELIVERED') {
+        return {
+          result: { ok: false, reason: 'already_delivered', delivery: structuredClone(delivery) },
+          changed: false,
+        };
+      }
+
+      const reset: Delivery = {
+        ...delivery,
+        state: 'PENDING',
+        nextAttemptAt: now,
+        leaseUntil: null,
+        wokenAt: null,
+        stuck: false,
+        sendsToOldContacts: delivery.attempts,
+      };
+      // Missing and 0 mean the same, and a record only gets the new keys when they have a value.
+      if (reset.sendsToOldContacts === 0) delete reset.sendsToOldContacts;
+      const changed = withContact(reset, contact);
+      draft.bookings.set(reservationId, withContact(booking, contact));
+      draft.deliveries.set(delivery.messageId, changed);
+      return { result: { ok: true, changed: true, delivery: structuredClone(changed) }, changed: true };
+    });
   }
 
   listDeliveries(): Promise<Delivery[]> {
@@ -183,4 +223,18 @@ export class MemoryStore implements Store {
     const ms = Math.random() * this.latencyMs;
     await new Promise((resolve) => setTimeout(resolve, ms));
   }
+}
+
+/** A new object, so `next` cannot change the stored booking. No channel key when there is none. */
+function contactOf(booking: Booking): Contact {
+  return booking.channel === undefined ? { guest: booking.guest } : { guest: booking.guest, channel: booking.channel };
+}
+
+/** A copy with the new contact. Only guest and channel are taken from it, never other keys. */
+function withContact<T extends Booking | Delivery>(record: T, contact: Contact): T {
+  const copy: T = { ...record, guest: contact.guest };
+  // A missing channel removes the stored one: the key goes, it is not kept as undefined.
+  if (contact.channel === undefined) delete copy.channel;
+  else copy.channel = contact.channel;
+  return copy;
 }

@@ -2,6 +2,7 @@ import pg from 'pg';
 import type {
   Booking,
   ChangeContactResult,
+  Channel,
   Contact,
   CreateBookingResult,
   Delivery,
@@ -25,8 +26,16 @@ const CONNECT_RETRY_GAP_MS = 500;
 const RESERVATION_KEY = 'bookings_pkey';
 const CODE_KEY = 'bookings_confirmation_code_key';
 
-/** Fields a patch may never change. */
-const READ_ONLY_FIELDS = ['messageId', 'reservationId', 'guest', 'confirmationCode', 'createdAt'] as const;
+/** Fields a patch may never change. The contact and sendsToOldContacts change only in changeContact. */
+const READ_ONLY_FIELDS = [
+  'messageId',
+  'reservationId',
+  'guest',
+  'channel',
+  'confirmationCode',
+  'createdAt',
+  'sendsToOldContacts',
+] as const;
 
 /**
  * The production answer behind the same Store interface. What it gives that FileStore does not:
@@ -82,13 +91,15 @@ export class PgStore implements Store {
       try {
         await client.query('BEGIN');
         await client.query(
-          `INSERT INTO ${this.bookings} (reservation_id, guest, confirmation_code, created_at) VALUES ($1, $2, $3, $4)`,
-          [booking.reservationId, booking.guest, booking.confirmationCode, booking.createdAt],
+          `INSERT INTO ${this.bookings} (reservation_id, guest, confirmation_code, created_at, channel)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [booking.reservationId, booking.guest, booking.confirmationCode, booking.createdAt, booking.channel ?? null],
         );
         await client.query(
           `INSERT INTO ${this.deliveries} (message_id, reservation_id, guest, confirmation_code, state, attempts,
-             next_attempt_at, lease_until, stuck, created_at, delivered_at, history, woken_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             next_attempt_at, lease_until, stuck, created_at, delivered_at, history, woken_at,
+             channel, sends_to_old_contacts, ignored_acks)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
           [
             delivery.messageId,
             delivery.reservationId,
@@ -104,6 +115,9 @@ export class PgStore implements Store {
             // pg sends a JS array as a Postgres array, not as JSON.
             JSON.stringify(delivery.history),
             delivery.wokenAt ?? null,
+            delivery.channel ?? null,
+            delivery.sendsToOldContacts ?? null,
+            delivery.ignoredAcks ?? null,
           ],
         );
         await client.query('COMMIT');
@@ -211,7 +225,7 @@ export class PgStore implements Store {
         const updated = await client.query(
           `UPDATE ${this.deliveries}
            SET state = $2, attempts = $3, next_attempt_at = $4, lease_until = $5, stuck = $6,
-               delivered_at = $7, history = $8, woken_at = $9
+               delivered_at = $7, history = $8, woken_at = $9, ignored_acks = $10
            WHERE message_id = $1
            RETURNING *`,
           [
@@ -224,6 +238,7 @@ export class PgStore implements Store {
             next.deliveredAt,
             JSON.stringify(next.history),
             next.wokenAt ?? null,
+            next.ignoredAcks ?? null,
           ],
         );
         await client.query('COMMIT');
@@ -235,13 +250,62 @@ export class PgStore implements Store {
     });
   }
 
-  // Change 1, not built yet: the store lane replaces this.
   changeContact(
-    _reservationId: string,
-    _now: number,
-    _next: (current: Contact) => Contact | null,
+    reservationId: string,
+    now: number,
+    next: (current: Contact) => Contact | null,
   ): Promise<ChangeContactResult> {
-    return Promise.reject(new Error('changeContact is not built yet'));
+    return this.run(async (client) => {
+      await client.query('BEGIN');
+      try {
+        // Always the booking row first, then the delivery row. The other writes lock the delivery
+        // row only, so this order cannot deadlock with them. claimDue skips locked rows, it never waits.
+        const bookingRows = await client.query(`SELECT * FROM ${this.bookings} WHERE reservation_id = $1 FOR UPDATE`, [
+          reservationId,
+        ]);
+        const deliveryRows = await client.query(
+          `SELECT * FROM ${this.deliveries} WHERE reservation_id = $1 FOR UPDATE`,
+          [reservationId],
+        );
+        if (!bookingRows.rows[0] || !deliveryRows.rows[0]) {
+          await client.query('ROLLBACK');
+          return { ok: false, reason: 'not_found' };
+        }
+        const booking = toBooking(bookingRows.rows[0]);
+        const current = toDelivery(deliveryRows.rows[0]);
+
+        // The order of these checks is the contract: "same contact" wins over "already delivered".
+        const contact = next(contactOf(booking));
+        if (contact === null) {
+          await client.query('ROLLBACK');
+          return { ok: true, changed: false, delivery: current };
+        }
+        if (current.state === 'DELIVERED') {
+          await client.query('ROLLBACK');
+          return { ok: false, reason: 'already_delivered', delivery: current };
+        }
+
+        await client.query(`UPDATE ${this.bookings} SET guest = $2, channel = $3 WHERE reservation_id = $1`, [
+          reservationId,
+          contact.guest,
+          contact.channel ?? null,
+        ]);
+        // NULLIF: missing and 0 mean the same, and a row only gets the new values when they are above 0.
+        const updated = await client.query(
+          `UPDATE ${this.deliveries}
+           SET guest = $2, channel = $3, state = 'PENDING', next_attempt_at = $4, lease_until = NULL,
+               woken_at = NULL, stuck = false, sends_to_old_contacts = NULLIF(attempts, 0)
+           WHERE message_id = $1
+           RETURNING *`,
+          [current.messageId, contact.guest, contact.channel ?? null, now],
+        );
+        await client.query('COMMIT');
+        return { ok: true, changed: true, delivery: toDelivery(updated.rows[0]) };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    });
   }
 
   listDeliveries(): Promise<Delivery[]> {
@@ -312,6 +376,26 @@ export class PgStore implements Store {
           woken_at bigint,
           seq bigint GENERATED ALWAYS AS IDENTITY
         )`);
+      // Change 1 columns. Only here, not in CREATE TABLE, so a new database and one made before
+      // change 1 end with the same columns. ALTER TABLE locks the table against every other
+      // process, even when the column exists, so it only runs for a table that misses one.
+      const { rows } = await client.query(
+        `SELECT table_name || '.' || column_name AS name FROM information_schema.columns
+         WHERE table_schema = $1 AND table_name IN ('bookings', 'deliveries')
+           AND column_name IN ('channel', 'sends_to_old_contacts', 'ignored_acks')`,
+        [schema],
+      );
+      const present = new Set(rows.map((row) => row.name as string));
+      if (!present.has('bookings.channel')) {
+        await client.query(`ALTER TABLE ${this.bookings} ADD COLUMN IF NOT EXISTS channel text`);
+      }
+      if (['channel', 'sends_to_old_contacts', 'ignored_acks'].some((c) => !present.has(`deliveries.${c}`))) {
+        await client.query(`
+          ALTER TABLE ${this.deliveries}
+            ADD COLUMN IF NOT EXISTS channel text,
+            ADD COLUMN IF NOT EXISTS sends_to_old_contacts integer,
+            ADD COLUMN IF NOT EXISTS ignored_acks integer`);
+      }
       await client.query(
         `CREATE INDEX IF NOT EXISTS deliveries_due_idx ON ${this.deliveries} (state, next_attempt_at)`,
       );
@@ -357,12 +441,20 @@ export class PgStore implements Store {
 type Row = Record<string, unknown>;
 
 function toBooking(row: Row): Booking {
-  return {
+  const booking: Booking = {
     reservationId: row.reservation_id as string,
     guest: row.guest as string,
     confirmationCode: row.confirmation_code as string,
     createdAt: row.created_at as string,
   };
+  // Like woken_at: a null column is left out, so a row from before change 1 reads as it did.
+  if (row.channel !== null) booking.channel = row.channel as Channel;
+  return booking;
+}
+
+/** A new object, so `next` cannot change what we compare. No channel key when there is none. */
+function contactOf(booking: Booking): Contact {
+  return booking.channel === undefined ? { guest: booking.guest } : { guest: booking.guest, channel: booking.channel };
 }
 
 function toDelivery(row: Row | undefined): Delivery {
@@ -384,6 +476,9 @@ function toDelivery(row: Row | undefined): Delivery {
   };
   // Missing and null mean the same. Leaving it out matches what the other stores give for a new delivery.
   if (row.woken_at !== null) delivery.wokenAt = Number(row.woken_at);
+  if (row.channel !== null) delivery.channel = row.channel as Channel;
+  if (row.sends_to_old_contacts !== null) delivery.sendsToOldContacts = row.sends_to_old_contacts as number;
+  if (row.ignored_acks !== null) delivery.ignoredAcks = row.ignored_acks as number;
   return delivery;
 }
 

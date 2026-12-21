@@ -172,7 +172,8 @@ export interface Store {
    * 3. The delivery is DELIVERED: already_delivered. Nothing is written.
    * 4. Otherwise the booking and the delivery get the contact that `next` returned (a missing
    *    channel removes the stored one), and the delivery gets: state PENDING, nextAttemptAt = now,
-   *    leaseUntil = null, wokenAt = null, stuck = false, sendsToOldContacts = attempts.
+   *    leaseUntil = null, wokenAt = null, stuck = false, sendsToOldContacts = attempts
+   *    (left out while attempts is 0: missing and 0 mean the same).
    * attempts, messageId, confirmationCode, createdAt, history and ignoredAcks never change here.
    * A send to the old contact that is open at that moment is not stopped: it still ends, its result
    * is written to the history, and its ack does not count.
