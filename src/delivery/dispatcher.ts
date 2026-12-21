@@ -61,11 +61,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
    */
   function retryPatch(current: Delivery, at: number, delay: number): DeliveryPatch {
     const woken = typeof current.wokenAt === 'number';
+    const base = current.sendsToOldContacts ?? 0;
     return {
       state: 'PENDING',
       leaseUntil: null,
       nextAttemptAt: woken ? at : at + delay,
-      stuck: current.stuck || current.attempts >= config.alertAfterAttempts,
+      stuck: current.stuck || current.attempts - base >= config.alertAfterAttempts,
       wokenAt: null,
     };
   }
@@ -86,7 +87,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       (d) => d.state === 'IN_FLIGHT' && d.leaseUntil !== null && d.leaseUntil <= at,
     );
     for (const read of expired) {
-      const delay = delayFor(read.attempts);
+      const delay = delayFor(Math.max(1, read.attempts - (read.sendsToOldContacts ?? 0)));
       // Matching on attempts means: still the same send we saw expire. If an ack or a new claim got
       // there first, this returns null and we leave it alone.
       const updated = await store.updateDelivery(
@@ -105,7 +106,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 
   async function recordSend(claimed: Delivery, attempt: DeliveryAttempt): Promise<void> {
     const at = now();
-    const delay = delayFor(attempt.attempt);
+    const delay = delayFor(Math.max(1, attempt.attempt - (claimed.sendsToOldContacts ?? 0)));
     // Set inside the update so it matches the patch the store really applied.
     let retried = false;
     const updated = await store.updateDelivery(

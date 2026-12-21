@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { describeZodError } from '../bookings/routes';
-import { verifyAckToken } from '../shared/signing';
-import type { Store } from '../types';
+import { ackTokenAttempt } from '../shared/signing';
+import { IGNORED_ACKS_LIMIT, type Store } from '../types';
 
 export interface AckRoutesOptions {
   store: Store;
@@ -26,20 +26,47 @@ export const ackRoutes: FastifyPluginAsync<AckRoutesOptions> = async (app, { sto
 
     // The token check needs no store call, so a caller without a token learns nothing, not even
     // whether the message exists.
-    if (!verifyAckToken(ackSecret, messageId, ackToken)) {
+    const n = ackTokenAttempt(ackSecret, messageId, ackToken);
+    if (n === null) {
       return reply.code(401).send({ error: 'invalid_ack_token' });
     }
 
     const delivery = await store.getDelivery(messageId);
     if (!delivery) return reply.code(404).send({ error: 'not_found' });
 
-    const delivered = await store.updateDelivery(messageId, { states: ['PENDING', 'IN_FLIGHT'] }, () => ({
-      state: 'DELIVERED',
-      deliveredAt: new Date(now()).toISOString(),
-      leaseUntil: null,
-      stuck: false,
-      wokenAt: null,
-    }));
+    const logIgnored = (sendsToOldContacts: number) =>
+      request.log.info(
+        { reservationId: delivery.reservationId, messageId, attempt: n, sendsToOldContacts },
+        'ack from an old contact ignored',
+      );
+
+    const base = delivery.sendsToOldContacts ?? 0;
+    const oldContact = base > 0 && n <= base;
+    if (oldContact && (delivery.ignoredAcks ?? 0) >= IGNORED_ACKS_LIMIT) {
+      logIgnored(base);
+      return reply.code(204).send();
+    }
+
+    let ignored = false;
+    let currentBase = base;
+    const delivered = await store.updateDelivery(messageId, { states: ['PENDING', 'IN_FLIGHT'] }, (current) => {
+      currentBase = current.sendsToOldContacts ?? 0;
+      if (currentBase > 0 && n <= currentBase) {
+        ignored = true;
+        return { ignoredAcks: Math.min(IGNORED_ACKS_LIMIT, (current.ignoredAcks ?? 0) + 1) };
+      }
+      return {
+        state: 'DELIVERED',
+        deliveredAt: new Date(now()).toISOString(),
+        leaseUntil: null,
+        stuck: false,
+        wokenAt: null,
+      };
+    });
+    if (ignored) {
+      logIgnored(currentBase);
+      return reply.code(204).send();
+    }
     // Null means it was already DELIVERED (deliveries are never deleted): a repeat ack, same answer.
     if (delivered) {
       request.log.info(

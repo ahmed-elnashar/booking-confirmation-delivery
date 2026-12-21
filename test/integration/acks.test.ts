@@ -2,11 +2,13 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeAckToken } from '../../src/shared/signing';
 import { MemoryStore } from '../../src/store/memory-store';
+import { buildServer } from '../../src/server';
 import { addDelivery } from '../unit/delivery-fixtures';
 import { makeApp, testConfig } from './helpers';
 
 const NOW = Date.parse('2026-12-20T17:00:05.000Z');
 const token = (messageId: string) => makeAckToken(testConfig.ackSecret, messageId);
+const numbered = (messageId: string, attempt: number) => makeAckToken(testConfig.ackSecret, messageId, attempt);
 
 const apps: FastifyInstance[] = [];
 async function setup() {
@@ -125,5 +127,83 @@ describe('POST /acks', () => {
     const results = await Promise.all(updateDelivery.mock.results.map((r) => r.value));
     expect(results.filter((r) => r !== null)).toHaveLength(1);
     expect((await store.getDelivery('msg-1'))!.state).toBe('DELIVERED');
+  });
+
+  it("a contact change between the ack route's read and its write: the ack is ignored, not delivered", async () => {
+    class RacyStore extends MemoryStore {
+      override async getDelivery(messageId: string) {
+        const delivery = await super.getDelivery(messageId);
+        if (!delivery) return null;
+        const copy = { ...delivery };
+        delete copy.sendsToOldContacts;
+        return copy;
+      }
+    }
+    const store = new RacyStore();
+    const { app } = makeApp({ store, now: () => NOW });
+    apps.push(app);
+    await addDelivery(store, 1, { sendsToOldContacts: 1, attempts: 1 });
+
+    expect((await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 1) })).statusCode).toBe(204);
+    const actual = await MemoryStore.prototype.getDelivery.call(store, 'msg-1');
+    expect(actual).toMatchObject({ state: 'PENDING', ignoredAcks: 1 });
+  });
+
+  it('acks for sends to an old contact, numbered or in the old format: 204, not delivered, each one counted', async () => {
+    const { app, store } = await setup();
+    await addDelivery(store, 1, { sendsToOldContacts: 2, attempts: 3 });
+    for (const ackToken of [numbered('msg-1', 1), numbered('msg-1', 2), token('msg-1')]) {
+      expect((await postAck(app, { messageId: 'msg-1', ackToken })).statusCode).toBe(204);
+    }
+    expect(await store.getDelivery('msg-1')).toMatchObject({ state: 'PENDING', ignoredAcks: 3 });
+  });
+
+  it('an ack for a send to the new contact delivers', async () => {
+    const { app, store } = await setup();
+    await addDelivery(store, 1, { sendsToOldContacts: 2, attempts: 3 });
+    expect((await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 3) })).statusCode).toBe(204);
+    expect(await store.getDelivery('msg-1')).toMatchObject({ state: 'DELIVERED' });
+  });
+
+  it('a delivery whose contact never changed accepts an old-format token and any numbered token', async () => {
+    for (const ackToken of [token('msg-1'), numbered('msg-1', 8)]) {
+      const { app, store } = await setup();
+      await addDelivery(store, 1, { attempts: 8 });
+      expect((await postAck(app, { messageId: 'msg-1', ackToken })).statusCode).toBe(204);
+      expect((await store.getDelivery('msg-1'))!.state).toBe('DELIVERED');
+    }
+  });
+
+  it('ignoredAcks stops at 100: the next ack from the old contact is answered 204 and logged, and the store is not written', async () => {
+    const store = new MemoryStore();
+    const lines: string[] = [];
+    const app = buildServer({
+      config: testConfig,
+      store,
+      now: () => NOW,
+      logger: true,
+      logWrite: (line) => lines.push(line),
+    });
+    apps.push(app);
+    await addDelivery(store, 1, { sendsToOldContacts: 2, ignoredAcks: 100 });
+    const updateDelivery = vi.spyOn(store, 'updateDelivery');
+    const res = await postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 1) });
+    expect(res.statusCode).toBe(204);
+    expect(updateDelivery).not.toHaveBeenCalled();
+    expect((await store.getDelivery('msg-1'))!.ignoredAcks).toBe(100);
+    const ignoredLines = lines.filter((line) => line.includes('"msg":"ack from an old contact ignored"'));
+    expect(ignoredLines).toHaveLength(1);
+    expect(ignoredLines[0]).not.toContain('ana@example.com');
+  });
+
+  it('an old ack and a new ack at the same moment: delivered once, the old one counted or not, never an error', async () => {
+    const { app, store } = await setup();
+    await addDelivery(store, 1, { sendsToOldContacts: 1, attempts: 2 });
+    const responses = await Promise.all([
+      postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 1) }),
+      postAck(app, { messageId: 'msg-1', ackToken: numbered('msg-1', 2) }),
+    ]);
+    expect(responses.map((r) => r.statusCode)).toEqual([204, 204]);
+    expect(await store.getDelivery('msg-1')).toMatchObject({ state: 'DELIVERED' });
   });
 });
