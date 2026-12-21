@@ -115,7 +115,7 @@ The code is lowercased first, so `A2B34` finds `a2b34`.
 
 | Case | Status | Body |
 |---|---|---|
-| Found | `200` | `{ "confirmationCode", "reservationId", "guest", "createdAt", "delivery": { "status", "attempts", "deliveredAt" } }` |
+| Found | `200` | `{ "confirmationCode", "reservationId", "guest", "channel"?, "createdAt", "delivery": { "status", "attempts", "deliveredAt" } }` |
 | Not 5 characters of `a-z 0-9` | `400` | `{ "error": "invalid_code", "message" }` |
 | Unknown code | `404` | `{ "error": "not_found", "message" }` |
 

@@ -11,6 +11,8 @@ import { buildServer } from '../../src/server';
 import { randomSecretsEnv } from '../../src/shared/secrets';
 import { FileStore, MemoryStore } from '../../src/store';
 import type { Config, DeliveryAttempt, DeliveryState, Store } from '../../src/types';
+import type { ReconcileSnapshot } from '../../src/reconcile';
+import type { Booking, Channel } from '../../src/types';
 
 /** Short timings so retries happen within milliseconds. */
 export const E2E_TIMINGS = {
@@ -42,6 +44,10 @@ export interface DeliveryView {
   deliveredAt: string | null;
   nextAttemptAt: string | null;
   history: DeliveryAttempt[];
+  /** Only there after a contact change made after a send. */
+  sendsToOldContacts?: number;
+  /** Only there once an ack for a send to an old contact was ignored. */
+  ignoredAcks?: number;
 }
 
 export interface LogLine {
@@ -63,6 +69,18 @@ export interface Stack {
   /** Every line the dispatcher logged, across restarts. */
   readonly logs: LogLine[];
   book(reservationId: string, guest: string): Promise<void>;
+  /** POST /bookings with a channel. Expects 202. */
+  bookContact(reservationId: string, guest: string, channel: Channel): Promise<void>;
+  /** PUT /bookings/:reservationId/contact. Any status is returned, not thrown. */
+  changeContact(
+    reservationId: string,
+    guest: string,
+    channel: Channel,
+  ): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** Every device the simulator knows. */
+  devices(): Promise<DeviceView[]>;
+  /** What the store of the running server holds now, in the shape reconcile() wants. */
+  snapshot(): Promise<ReconcileSnapshot>;
   device(guest: string): Promise<DeviceView>;
   setMode(guest: string, mode: DeviceMode, options?: { dropRate?: number; slowAckMs?: number }): Promise<void>;
   delivery(reservationId: string): Promise<DeliveryView>;
@@ -154,6 +172,25 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
 
     async book(reservationId, guest) {
       await request(`${server.url}/bookings`, jsonInit('POST', { reservationId, guest }), 202);
+    },
+
+    async bookContact(reservationId, guest, channel) {
+      await request(`${server.url}/bookings`, jsonInit('POST', { reservationId, guest, channel }), 202);
+    },
+
+    async changeContact(reservationId, guest, channel) {
+      const url = `${server.url}/bookings/${encodeURIComponent(reservationId)}/contact`;
+      const response = await fetch(url, jsonInit('PUT', { guest, channel }));
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    },
+
+    devices: async () => (await request<{ devices: DeviceView[] }>(`${simUrl}/devices`)).devices,
+
+    async snapshot() {
+      // The store has no list of bookings: every delivery names its booking, and both are one write.
+      const deliveries = await server.store.listDeliveries();
+      const found = await Promise.all(deliveries.map((d) => server.store.getByReservation(d.reservationId)));
+      return { bookings: found.filter((b): b is Booking => b !== null), deliveries };
     },
 
     device: (guest) => request<DeviceView>(deviceUrl(guest)),
