@@ -1,6 +1,7 @@
 # Diagrams
 
-Two diagrams of one confirmation delivery, and six plain lines that match the system diagram.
+Three diagrams of one confirmation delivery, and six plain lines that match the system diagram.
+The third one came with change 1: a contact change with a late ack from the old contact.
 
 ## Delivery states
 
@@ -51,6 +52,42 @@ sequenceDiagram
     S->>DB: mark DELIVERED, stuck false
     S-->>G: 204
 ```
+
+## A contact change, and a late ack from the old contact
+
+```mermaid
+sequenceDiagram
+    participant B as Booking system
+    participant S as Server
+    participant DB as Store
+    participant A as Old contact
+    participant N as New contact
+
+    B->>S: POST /bookings with reservationId, guest and channel email
+    S->>DB: createBooking, booking and PENDING delivery in one write
+    S->>DB: claimDue, now IN_FLIGHT, attempts 1
+    S->>A: POST /devices/guest/inbox, messageId, confirmationCode and the ackToken of send 1
+    A-->>S: 200 received
+    Note over A: shows the confirmation, its ack is slow
+    B->>S: PUT /bookings/reservationId/contact with the new guest and channel sms
+    S->>DB: changeContact, one write, PENDING and due now, sendsToOldContacts 1
+    S-->>B: 200 changed true
+    S->>DB: claimDue, IN_FLIGHT again, attempts 2
+    S->>N: POST /devices/guest/inbox, same messageId and confirmationCode, the ackToken of send 2
+    N-->>S: 200 received
+    Note over N: shows the confirmation once
+    A->>S: POST /acks with the ackToken of send 1, late
+    Note over S,DB: send 1 was made before the change, so this ack does not count
+    S->>DB: ignoredAcks plus 1, still IN_FLIGHT
+    S-->>A: 204
+    N->>S: POST /acks with the ackToken of send 2
+    S->>DB: mark DELIVERED
+    S-->>N: 204
+```
+
+Only the new contact's ack completes the delivery. In this story the guest has seen the code on
+both contacts: the old one had already shown it before the change. The server cannot prevent that,
+see decision 17 in [DESIGN.md](DESIGN.md).
 
 ## One message, six steps
 

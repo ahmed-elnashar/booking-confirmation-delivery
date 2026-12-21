@@ -19,6 +19,39 @@ that grows with each try), and is sent again with the same `messageId`. The devi
 The states of one delivery and the lost-ack story, as two diagrams:
 [docs/diagrams.md](docs/diagrams.md).
 
+## Demo video
+
+[![Demo: retries, a phone that never confirms, a stuck delivery, a manual resend](docs/demo/demo.gif)](docs/demo/demo.mp4)
+
+66 seconds of the ops console, recorded on `v1.2`, then cut and captioned. Click it for the
+full-size video ([demo.mp4](docs/demo/demo.mp4)).
+
+Recorded on `v1.2`, before change 1. Change 1 is described below.
+
+## Results at a glance
+
+| What was checked | Result |
+|---|---|
+| Automated tests (`npm test`) | 429 pass with no database. 472 pass with a Postgres at hand: 43 more, for the optional Postgres store. On `main` these were 341 and 370 |
+| Scenarios against real processes, with `curl` | 15 of 15 pass, and again on this branch. One of them kills the server with `kill -9` in the middle of a send |
+| Change 1: scenarios against real processes, with `curl` | 15 of 15 pass, 143 checks: SMS and email, a change while the old contact is off, a late ack from the old contact, a change back, a restart after a change, a `v1.3` store file, two servers on Postgres |
+| Change 1: an ack and a contact change at the same moment | 100 rounds in a test and 20 rounds over real HTTP. Every round ended in one of the two allowed results, never in both and never in neither (real run: ack first 2, change first 18) |
+| Change 1: the case I cannot close, forced | 40 bookings, each with its old contact in a random device mode (31 of the 40 in a fault mode), and a contact change 400 ms after each booking. 26 changed before the ack. In 13 of those 26 the old contact had already shown the code, so the guest saw it on both. The script makes this case happen. It is not a rate for real guests |
+| Chaos run, default file store | 500 of 500 delivered, each shown once, 706 copies on the wire. p50 2,453 ms, p95 8,442 ms |
+| Chaos run, optional Postgres store | 500 of 500 delivered, each shown once, 764 copies on the wire. p50 1,085 ms, p95 4,558 ms |
+| Healthy network, 100 bookings | File store: p50 545 ms, p95 743 ms. Postgres: p50 265 ms, p95 355 ms |
+| Check of the books after each chaos run | 0 problems on both stores: one delivery per booking, unique codes, no orphans |
+
+One laptop. The chaos and healthy rows are from code commit `e18e58a` on `main`. The test counts
+and the change 1 rows are from code commit `802aa15` on this branch. The times are from booking to
+delivered: p50 is the median, p95 is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
+off. The healthy row shows the server's own speed. Detail and how to run it again:
+[docs/QA.md](docs/QA.md).
+
+[One-page summary](docs/summary.png)
+
+Made on `v1.3`, before change 1. Change 1 is described below.
+
 ## Change 1: SMS or email, and a contact change
 
 The branch `change-1` holds this change. It is a pull request against `main` and is not merged.
@@ -42,37 +75,9 @@ My approach in 5 lines:
    And if the old contact had already shown the code, the guest sees it on both.
 
 The design is decision 17 in [docs/DESIGN.md](docs/DESIGN.md), the calls are in
-[docs/PROTOCOL.md](docs/PROTOCOL.md), and what was measured is in the table below and in
-[docs/QA.md](docs/QA.md), section 6.
-
-## Demo video
-
-[![Demo: retries, a phone that never confirms, a stuck delivery, a manual resend](docs/demo/demo.gif)](docs/demo/demo.mp4)
-
-66 seconds of the ops console, recorded on `v1.2`, then cut and captioned. Click it for the
-full-size video ([demo.mp4](docs/demo/demo.mp4)).
-
-## Results at a glance
-
-| What was checked | Result |
-|---|---|
-| Automated tests (`npm test`) | 429 pass with no database. 472 pass with a Postgres at hand: 43 more, for the optional Postgres store. On `main` these were 341 and 370 |
-| Scenarios against real processes, with `curl` | 15 of 15 pass, and again on this branch. One of them kills the server with `kill -9` in the middle of a send |
-| Change 1: scenarios against real processes, with `curl` | 15 of 15 pass, 143 checks: SMS and email, a change while the old contact is off, a late ack from the old contact, a change back, a restart after a change, a `v1.3` store file, two servers on Postgres |
-| Change 1: an ack and a contact change at the same moment | 100 rounds in a test and 20 rounds over real HTTP. Every round ended in one of the two allowed results, never in both and never in neither (real run: ack first 2, change first 18) |
-| Change 1: the case I cannot close, forced | 40 bookings, each with its old contact in a random device mode (31 of the 40 in a fault mode), and a contact change 400 ms after each booking. 26 changed before the ack. In 13 of those 26 the old contact had already shown the code, so the guest saw it on both. The script makes this case happen. It is not a rate for real guests |
-| Chaos run, default file store | 500 of 500 delivered, each shown once, 706 copies on the wire. p50 2,453 ms, p95 8,442 ms |
-| Chaos run, optional Postgres store | 500 of 500 delivered, each shown once, 764 copies on the wire. p50 1,085 ms, p95 4,558 ms |
-| Healthy network, 100 bookings | File store: p50 545 ms, p95 743 ms. Postgres: p50 265 ms, p95 355 ms |
-| Check of the books after each chaos run | 0 problems on both stores: one delivery per booking, unique codes, no orphans |
-
-One laptop. The chaos and healthy rows are from code commit `e18e58a` on `main`. The test counts
-and the change 1 rows are from code commit `802aa15` on this branch. The times are from booking to
-delivered: p50 is the median, p95 is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
-off. The healthy row shows the server's own speed. Detail and how to run it again:
-[docs/QA.md](docs/QA.md).
-
-[One-page summary](docs/summary.png)
+[docs/PROTOCOL.md](docs/PROTOCOL.md), and what was measured is in the table above and in
+[docs/QA.md](docs/QA.md), section 6. The two diagrams of a contact change are in
+[docs/diagrams.md](docs/diagrams.md).
 
 ## HOW TO RUN
 
