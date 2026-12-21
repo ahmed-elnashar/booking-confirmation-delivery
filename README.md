@@ -2,7 +2,7 @@
 
 This is my Pentice code challenge. A booking comes in, the server makes a 5-character confirmation
 code and sends it to the guest's device over a simulated channel. The server keeps trying until the
-device confirms it, and the guest still sees the confirmation only once.
+device confirms it, and a device shows the same confirmation only once.
 
 ![System design: the life of one confirmation in six steps](docs/system-design.svg)
 
@@ -19,6 +19,32 @@ that grows with each try), and is sent again with the same `messageId`. The devi
 The states of one delivery and the lost-ack story, as two diagrams:
 [docs/diagrams.md](docs/diagrams.md).
 
+## Change 1: SMS or email, and a contact change
+
+The branch `change-1` holds this change. It is a pull request against `main` and is not merged.
+
+> Guests can now receive the code by SMS or by email. If a guest changes their contact before they
+> acknowledge, the code must go to the new contact only, and the guest must still never receive the
+> same confirmation twice.
+
+My approach in 5 lines:
+
+1. A contact is now a channel, SMS or email, plus an address. Old requests without a channel work
+   as before.
+2. The guest changes the contact with one new call, `PUT /bookings/:reservationId/contact`. It is
+   one write: the booking and its delivery get the new contact together, and the next send goes to
+   the new contact at once.
+3. It stays one delivery with one message id and one code. So a device that already has the message
+   does not show it again, also when the guest changes back.
+4. Every ack says which send it answers. An ack for a send from before the change is ignored, so
+   only the new contact can complete the delivery.
+5. Two limits I cannot remove. A send that had already started can still reach the old contact.
+   And if the old contact had already shown the code, the guest sees it on both.
+
+The design is decision 17 in [docs/DESIGN.md](docs/DESIGN.md), the calls are in
+[docs/PROTOCOL.md](docs/PROTOCOL.md), and what was measured is in the table below and in
+[docs/QA.md](docs/QA.md), section 6.
+
 ## Demo video
 
 [![Demo: retries, a phone that never confirms, a stuck delivery, a manual resend](docs/demo/demo.gif)](docs/demo/demo.mp4)
@@ -30,15 +56,19 @@ full-size video ([demo.mp4](docs/demo/demo.mp4)).
 
 | What was checked | Result |
 |---|---|
-| Automated tests (`npm test`) | 341 pass with no database. 370 pass with a Postgres at hand: 29 more, for the optional Postgres store |
-| Scenarios against real processes, with `curl` | 15 of 15 pass. One of them kills the server with `kill -9` in the middle of a send |
+| Automated tests (`npm test`) | 429 pass with no database. 472 pass with a Postgres at hand: 43 more, for the optional Postgres store. On `main` these were 341 and 370 |
+| Scenarios against real processes, with `curl` | 15 of 15 pass, and again on this branch. One of them kills the server with `kill -9` in the middle of a send |
+| Change 1: scenarios against real processes, with `curl` | 15 of 15 pass, 143 checks: SMS and email, a change while the old contact is off, a late ack from the old contact, a change back, a restart after a change, a `v1.3` store file, two servers on Postgres |
+| Change 1: an ack and a contact change at the same moment | 100 rounds in a test and 20 rounds over real HTTP. Every round ended in one of the two allowed results, never in both and never in neither (real run: ack first 2, change first 18) |
+| Change 1: the case I cannot close, forced | 40 bookings, each with its old contact in a random device mode (31 of the 40 in a fault mode), and a contact change 400 ms after each booking. 26 changed before the ack. In 13 of those 26 the old contact had already shown the code, so the guest saw it on both. The script makes this case happen. It is not a rate for real guests |
 | Chaos run, default file store | 500 of 500 delivered, each shown once, 706 copies on the wire. p50 2,453 ms, p95 8,442 ms |
 | Chaos run, optional Postgres store | 500 of 500 delivered, each shown once, 764 copies on the wire. p50 1,085 ms, p95 4,558 ms |
 | Healthy network, 100 bookings | File store: p50 545 ms, p95 743 ms. Postgres: p50 265 ms, p95 355 ms |
 | Check of the books after each chaos run | 0 problems on both stores: one delivery per booking, unique codes, no orphans |
 
-One laptop, code commit `e18e58a`. The times are from booking to delivered: p50 is the median, p95
-is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
+One laptop. The chaos and healthy rows are from code commit `e18e58a` on `main`. The test counts
+and the change 1 rows are from code commit `802aa15` on this branch. The times are from booking to
+delivered: p50 is the median, p95 is the slow end (95 of 100 are faster). The chaos rows mostly show how long the script kept phones
 off. The healthy row shows the server's own speed. Detail and how to run it again:
 [docs/QA.md](docs/QA.md).
 
@@ -91,6 +121,24 @@ curl http://localhost:3000/bookings/R200/delivery     # DELIVERED
 
 Or by clicking: http://localhost:4000 shows every device, its inbox, and buttons for the modes
 (`online`, `offline`, `flaky`, `lose-ack`, `slow-ack`).
+
+**Change 1.** A booking by SMS to a phone that is off, then the guest changes to an email before
+the code is acknowledged:
+
+```bash
+curl -X PUT http://localhost:4000/devices/%2B201001234567/mode \
+  -H 'content-type: application/json' -d '{"mode":"offline"}'
+curl -X POST http://localhost:3000/bookings -H 'content-type: application/json' \
+  -d '{"reservationId":"R300","guest":"+20 100 123 4567","channel":"sms"}'
+curl http://localhost:3000/bookings/R300/delivery     # PENDING, attempts go up
+curl -X PUT http://localhost:3000/bookings/R300/contact -H 'content-type: application/json' \
+  -d '{"guest":"cara@example.com","channel":"email"}'         # 200, "changed": true
+curl http://localhost:3000/bookings/R300/delivery     # DELIVERED, sendsToOldContacts: the sends before the change
+curl http://localhost:4000/devices/cara%40example.com      # the code is here
+curl http://localhost:4000/devices/%2B201001234567         # and not here: received 0
+```
+
+A second change after that is refused with `409 already_delivered`.
 
 **Postgres instead of the file (optional).** The default store is a JSON file, as the brief asks.
 The same server also runs on Postgres. The `pg` package is optional and is loaded only with
@@ -145,10 +193,10 @@ STORE=pg docker compose --profile pg up --build                   # the same on 
 **Tests and checks.** The three I ran before every merge:
 
 ```bash
-npm test             # 341 tests, about 10 seconds
+npm test             # 429 tests, about 11 seconds
 npm run typecheck
 npm run lint
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm test    # all 370
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:55432/bookings npm test    # all 472
 ```
 
 Other endpoints: `GET /health` and `GET /metrics` (counts, p50 and p95). Every setting is an env
@@ -161,18 +209,19 @@ take minutes. Every endpoint and the message format: [docs/PROTOCOL.md](docs/PRO
 The brief says no database. The default uses none; Postgres is an optional extra behind `STORE=pg`
 to show the production path.
 
-These are the choices that shape the design. All 21, with the reason for each:
-[docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
+These are the choices that shape the design. All 21, and 11 more for change 1, with the reason for
+each: [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
 
 The brief left these open, so I chose:
 
 - **The channel is a signed webhook to the guest's device, and the ack is a separate call back.**
   A `200` from the device only means the network carried the message. Only the ack call counts as
   delivered.
-- **"Never receive the same confirmation twice" means: the guest sees it once.** A lost ack looks
+- **"Never receive the same confirmation twice" means: a device shows it once.** A lost ack looks
   the same as a lost message, so the server has to send again. Every retry has the same
-  `messageId`, and the device drops a message it already has. This needs the device to remember
-  the ids it has seen.
+  `messageId`, and the device drops a message it already has. This has two limits. The device must
+  remember the ids it has seen. And since change 1: a guest who changes the contact after the old
+  one has already shown the code sees it on both.
 - **The server never gives up.** After 10 attempts a delivery is flagged `stuck`, logged and
   counted, and the retries go on.
 - **The code is a secret that belongs to the guest.** It is not in the POST response, not in the
@@ -182,7 +231,13 @@ The brief left these open, so I chose:
 - **`POST /bookings` is idempotent per `reservationId`** (safe to repeat). The same reservation
   again gives `200` and the same booking, not a second code. With another guest it gives `409`.
 - **A booking is a `reservationId` and a guest contact,** as in the brief's example. Other fields
-  are ignored. The guest is any text: it is an address for the simulated channel.
+  are ignored. Without a `channel` the guest is any text: it is an address for the simulated
+  channel. With a `channel` (`sms` or `email`, change 1) the address is checked for it.
+- **Change 1: "to the new contact only" means the server starts no send to the old contact once
+  the change is saved.** One send that had already started can still arrive there. An ack for a
+  send from before the change does not count, and after the ack a change is refused with `409`.
+- **Change 1: the contact change has no access check,** like `POST /bookings`. It is a call of the
+  booking system.
 - **Codes are lowercase `a-z0-9`,** like `a2b34` in the brief. `GET /A2B34` works too. Codes do
   not expire.
 - **One guest contact is one device, and there is one server process.** The file store has no
@@ -196,12 +251,15 @@ The brief left these open, so I chose:
 
 ## NOT BUILT
 
-The ones that matter most. All 23, with what I would do about each:
+The ones that matter most. All 23, and 9 more for change 1, with what I would do about each:
 [docs/NOT-BUILT.md](docs/NOT-BUILT.md).
 
 | Not built | What I would do |
 |---|---|
-| A real channel (email, SMS, push) | The brief says to simulate it. The sender is one small file, a real provider would replace it |
+| A real channel (email, SMS, push) | The brief says to simulate it. With change 1 a booking names `sms` or `email`, and both still end in a simulated inbox. A real provider has no device that acks and none that drops a repeat: that needs the provider's receipt, or a link the guest opens |
+| Change 1: cancelling the send that is already open | A contact change does not stop a send to the old contact that has already started. Next: abort the request in the process that holds it, and tell the other process when there are two. A request that has left cannot be called back |
+| Change 1: taking back a code the old contact already showed | The guest then sees it on both contacts. The server cannot know: the ack that would tell it did not arrive. A product answer would be a "this code moved" message, or a new code after a change |
+| Change 1: auth on the contact change | Whoever knows a reservation id can point a code that is not acknowledged yet at another contact. Next: the same service key as for bookings |
 | A second channel when a guest stays unreachable | The server retries forever on one channel. After the `stuck` flag: fall back to SMS or email, or page a person |
 | Postgres as a finished production store | It runs behind `STORE=pg` and two server processes can share it. It still lacks a migration tool, backups, and a pool that is really used |
 | A stronger guard on `GET /:code` | There are about 60 million codes. Failed lookups are limited per IP only (10 per minute, then `429`). Next: a longer code, a limit per device, shared counters |
@@ -211,7 +269,7 @@ The ones that matter most. All 23, with what I would do about each:
 | A device that remembers across restarts | "Shown once" needs the device to know the ids it has seen. The simulator keeps them in memory, a real app would store them |
 | A lease that starts when the send starts | The lease is counted from the claim. If the store is ever very slow, a retry can start while the first send is open. The device drops the extra copy |
 | A file store that survives a power cut | The folder is not synced after the rename, so the last write can be missing after a power cut. The file is never half written. Fix: one `fsync` on the folder |
-| A test that reads the real log | The redaction is tested as a function. That no code reaches the log is proven only by the `curl` scenarios |
+| A log test for every route | One test now reads the real log over one long story (change 1). The routes outside that story are covered only by the `curl` scenarios |
 | Automated tests for the console page | The server side is tested. The page's JavaScript was checked by hand in a real browser |
 
 ## AI LOG
@@ -259,6 +317,22 @@ code. Both worked from [docs/PROTOCOL.md](docs/PROTOCOL.md), and the first end t
   about 150 claims, and I corrected them.
 - An AI browser tester reported two things that were false, in the same confident voice as its
   three real findings.
+
+**Change 1**
+
+Built the same way, from a written plan that I reviewed with a second reviewer before any code.
+Where it went wrong:
+
+- The ack route had a real bug while its tests were green: half of its decision came from a value
+  read before the store write, so a contact change in between would have let the old contact's
+  ack complete the delivery. The plan said to decide inside the write. No test covered that
+  window: the plan had none, and neither review of the plan asked for one. It was found by reading
+  the diff, and now a test fails without the fix.
+- Two sessions edited existing test lines without being asked. Put back.
+- One test said "logged" in its name and never read the log. It does now.
+- The first QA scripts could pass without the behaviour. All 15 were rewritten.
+- Two sessions could not run their own tests in the sandbox (no database, no sockets), and said
+  so. Both sets passed on the first real run.
 
 **What I do not trust it with**
 
@@ -309,7 +383,7 @@ machines did.
 
 ## DESIGN
 
-- [docs/DESIGN.md](docs/DESIGN.md): two diagrams, sixteen decisions with the reason for each.
+- [docs/DESIGN.md](docs/DESIGN.md): two diagrams, seventeen decisions with the reason for each.
 - [docs/diagrams.md](docs/diagrams.md): the states and the lost-ack story.
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): every endpoint, the message format, the states, how the
   simulated device behaves.
@@ -317,6 +391,7 @@ machines did.
 ## QA
 
 [docs/QA.md](docs/QA.md) has the detail: the test levels, the 15 scenarios with their checks, the
-chaos tables for both stores, the recorded walks in a real browser, and a table of what the QA
-found. CI runs two jobs on every pull request: the default one with the `pg` package deleted (341
-tests), and an optional one with a Postgres service (370), which fails if any test is skipped.
+chaos tables for both stores, the recorded walks in a real browser, a table of what the QA found,
+and the 15 scenarios of change 1. CI runs two jobs on every pull request: the default one with the
+`pg` package deleted (429 tests), and an optional one with a Postgres service (472), which fails
+if any test is skipped.

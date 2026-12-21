@@ -1,7 +1,8 @@
 # Design
 
 The wire format is in [PROTOCOL.md](PROTOCOL.md). Decisions 1 to 9 are the core, 10 to 15 came with
-the extras rounds after `v1.0`, and 16 with the last review.
+the extras rounds after `v1.0`, 16 with the last review, and 17 with change 1 (SMS or email, and a
+contact change before the ack).
 
 ## The two processes
 
@@ -12,7 +13,7 @@ sequenceDiagram
     participant F as Store (memory + JSON file)
     participant D as Guest device (guest-sim :4000)
 
-    C->>S: POST /bookings { reservationId, guest }
+    C->>S: POST /bookings { reservationId, guest, channel? }
     S->>F: createBooking(booking, delivery) in one write
     S-->>C: 202, no code in the body
     loop every TICK_MS, until acked
@@ -36,6 +37,8 @@ stateDiagram-v2
     IN_FLIGHT --> PENDING: send failed, or no ack before the lease ends
     IN_FLIGHT --> DELIVERED: ack
     PENDING --> DELIVERED: late ack
+    PENDING --> PENDING: contact changed, due now
+    IN_FLIGHT --> PENDING: contact changed, due now, the open send is not stopped
     DELIVERED --> [*]
 ```
 
@@ -55,16 +58,22 @@ the folder is not synced after the rename. See [NOT-BUILT.md](NOT-BUILT.md).)
 A 2xx only says the network carried the message. The device acks with a separate call that carries
 a token only the server can make. Only that call marks the delivery `DELIVERED`.
 
-**4. "Never twice" is done at the receiver.**
+**4. "Never twice" is done at the receiver, and it has two limits.**
 Over a network that loses messages, the server cannot send exactly once: if the ack is lost, it
 cannot know the device has the message, and it must send again. So the server sends at least once,
 always with the same `messageId`, and the device drops a `messageId` it already has (and acks it
-again). The guest sees each confirmation once, as long as the device remembers the ids it has seen
-(the simulator keeps them in memory). The server does its part too: it stops at the first ack, one
-reservation gets one delivery, and a retry starts only after the lease of the send before it has
-ended. That lease is counted from the claim, and the send goes out a moment later. So if the store
-is ever slower than the gap between the two timeouts, a retry can start while a slow send is still
-open. That is one more copy on the wire, and the device drops it.
+again). A device shows each confirmation once, as long as it remembers the ids it has seen. That
+is the first limit: the simulator keeps them in memory only. The server does its part too: it
+stops at the first ack that counts, one reservation gets one delivery, and a retry to the same
+contact starts only after the lease of the send before it has ended. That lease is counted from the
+claim, and the send goes out a moment later. So if the store is ever slower than the gap between
+the two timeouts, a retry can start while a slow send is still open. That is one more copy on the
+wire, and the device drops it.
+
+The second limit came with change 1, and no server can remove it. A device can only drop a repeat
+of a message it has itself. If a guest changes the contact after the old contact has already shown
+the code (its ack was lost or late), the new contact gets the code too, and the guest sees it on
+both. Decision 17 has the detail.
 
 **5. Retries: lease, backoff, never give up.**
 A claimed delivery has a lease (`ACK_TIMEOUT_MS`). If no ack comes before it ends, the next tick
@@ -110,9 +119,11 @@ either: it can never hit, and a browser's `/favicon.ico` request looks like one.
 
 **12. The books can be checked.**
 `npm run reconcile` reads the store file and checks what must always be true: one delivery per
-booking, unique codes, same code and guest on both, a `DELIVERED` delivery has a time and no lease.
-`npm run chaos` ends with that check plus the devices' side: every delivered message is on its
-guest's device exactly once.
+booking, unique codes, same code, guest and channel on both, a `DELIVERED` delivery has a time and
+no lease. `npm run chaos` ends with that check plus the devices' side: every delivered message is
+on its guest's device exactly once. After a contact change a copy on an old contact's device is
+expected: it is counted (`onOldContact`) and not reported, as long as it shows the same code. A
+problem line names a device by its masked contact, never in full.
 
 **13. "I am online" also reaches a send that is open.**
 When a device says it is online, its waiting deliveries become due at once. A delivery whose send
@@ -122,7 +133,8 @@ gets no ack, the retry goes out at once and the mark is gone. One early retry pe
 normal backoff again, so a device that keeps failing cannot turn this into a tight loop.
 
 **14. The store is an interface, and Postgres proves it.**
-Everything talks to `Store`: eight methods and `close`, each one atomic. The file store keeps that promise with
+Everything talks to `Store`: nine methods and `close`, each one atomic (the ninth, `changeContact`,
+came with change 1, with ten more contract cases that run on each store). The file store keeps that promise with
 one in-process queue and a whole-file rewrite, which is honest for "no database" and wrong for more
 than one process. `PgStore` keeps the same promise with the database: unique constraints for "one
 booking per code" and "one per reservation", booking and delivery in one transaction, the claim as
@@ -159,6 +171,43 @@ real server before believing it. So the server and the simulator exit at start u
 that allows the known demo values, for a run on your own machine. The tests, the demo, the chaos
 run and Docker make random secrets of their own.
 
+**17. A contact change is one write, and every ack says which send it is for.**
+Change 1: a guest gets the code by SMS or by email, and may change the contact before the ack. A
+contact is an address plus an optional channel. A booking without a channel is what it was before.
+
+- `PUT /bookings/:reservationId/contact` makes one store call, `changeContact`. Inside that one
+  write the store decides: the same contact (nothing is written), already delivered (`409`), or a
+  change. The route reads nothing before or after it, so an ack or another change that lands in
+  between cannot be missed. A change gives the booking and its delivery the new contact together,
+  makes the delivery `PENDING` and due now, and clears the lease and the `stuck` flag.
+- It stays one delivery with one `messageId` and one code. That makes a change back to an earlier
+  contact safe: that device already has the message and drops the repeat.
+- `attempts` never starts again, because three guards compare it (the write after a send, the
+  sweep, the "online" mark). The delivery keeps its value at the change as `sendsToOldContacts`.
+  Backoff and the `stuck` rule count from there, so the new contact starts with a short wait and a
+  fresh count.
+- The ack token carries the number of its send (`attempt.hmac`). An ack for a send at or below
+  `sendsToOldContacts` is answered `204` and does not complete the delivery. That check runs inside
+  the same compare-and-set as the write. So an ack and a change at the same moment end in exactly
+  one of two results: the ack first (delivered, the change is refused with `409`), or the change
+  first (the ack is ignored). The rule is about the send, not about who answers: after A, B, A an
+  ack for the first send to A is still ignored.
+- An ignored ack is counted in `ignoredAcks` and logged, so the person on call can see that an
+  earlier contact got the code. The count stops at 100. After that the ack is still answered and
+  logged, but nothing is written, so a contact that repeats its ack cannot make the store write
+  without end.
+- A token in the format from before change 1 is read as send 0. So a message that is on the wire
+  during a deploy still completes, unless its contact changes in that time.
+
+Two limits, said plainly:
+
+1. **One send that was already started can still reach the old contact.** It cannot be called back.
+   It ends within `SEND_TIMEOUT_MS` of its own start, its result goes into the history, and its ack
+   does not count. Once the change is saved, the server starts no new send to the old contact.
+2. **A guest whose old contact had already shown the code sees it on both contacts.** The server
+   cannot know: the ack that would have told it was lost or late. QA scenario C06 shows the case
+   and C15 counts it.
+
 ## What this does not handle
 
 - With the default file store: one server process only, and every store write saves the whole file.
@@ -171,5 +220,8 @@ run and Docker make random secrets of their own.
   ones included.
 - A booking made while the server is shutting down is saved, and sent at the next start.
 - One webhook secret is shared by every device and both directions.
+- A contact change does not cancel a send that is already open to the old contact, and it cannot
+  take back a code that the old contact has already shown (decision 17).
+- `PUT /bookings/:reservationId/contact` has no access check, like `POST /bookings`.
 
 [NOT-BUILT.md](NOT-BUILT.md) lists most of these with what I would do about each.

@@ -126,3 +126,66 @@ Checkpoint 5, the second extras round:
 "All tests pass." The implementer sessions run in a sandbox that cannot open a port, so they could
 not run their own end to end tests, and they said so. Every check was run again outside the sandbox
 before a commit, and the QA scenarios run against real processes with curl.
+
+## Change 1
+
+The requirement change (SMS or email, and a contact change before the ack) was built the same way,
+on the branch `change-1`. An AI session wrote a plan first. I reviewed it with a second reviewer
+and changed it before any code was written.
+
+| Role | Tool | What it did |
+|---|---|---|
+| Planner and orchestrator | Claude Code (Claude Fable 5.2) | Wrote the plan, then the contract (`docs/PROTOCOL.md`, `src/types.ts`), then one brief per task. Read every diff, ran every check itself, committed |
+| Implementers | Claude Opus 5.5 (the three stores; the routes and the story tests), Codex CLI (the ack token and the ack route), Claude Sonnet 5.5 (contact rules, simulator, books check) | One bounded task each, from a written brief, in a separate copy of the repo. They never commit |
+| QA scripts | Codex CLI, then the orchestrator | The first draft was too weak and was rewritten |
+| Reviewers | Claude and Codex, as a debate | One round on the branch before anything was pushed, one on the pull request |
+| UI tester | Claude Sonnet 5.5 driving Playwright | Watched the console in a real browser while a contact changed |
+
+**Where I changed the AI plan**
+
+- The AI wanted two ack token formats, so that no existing test line would change. I chose one
+  format: every ack carries the number of its send. One existing test line changed, and the pull
+  request lists it with the reason.
+- `channel` is required on the contact change. Only the old booking body may leave it out.
+- The count of ignored acks stops at 100. An old contact can repeat its ack without end, and every
+  count was a store write.
+- The limit of "to the new contact only" is said directly, in the 5 lines, in the assumptions and
+  in decision 17. The AI's first sentence about it was also wrong, and I corrected it.
+- The number from the count scenario stays out of the 5 lines. The script forces that case, so the
+  number is not a rate.
+- A `channel` that is not `sms` or `email` stays a `400`, and the books check stops printing full
+  contacts, which it had done since `v1.3`.
+
+**Where the AI was wrong**
+
+- **The ack route had a real bug, and the session's own tests were green.** The plan said to decide
+  inside the store write, on the delivery as it is at that moment. The session that built it took
+  half of that decision from a value read before the write. A contact change that landed in
+  between would have let the old contact's ack complete the delivery: the case this change exists
+  to stop. No test covered that window. The plan had none, and my review of the plan and the second
+  reviewer's did not ask for one. The orchestrator found it by reading the diff. There is now a
+  test for that window, and it fails without the fix.
+- **Two sessions edited existing test lines** to make room for their own tests, without being
+  asked. Both were put back. The rule for this branch is: no line of an existing test changes,
+  except the one listed in the pull request.
+- **A test said "logged" and never read the log.** The cap test asserted the answer and the count.
+  It now starts the server with its real logger and reads the line.
+- **The first QA scripts were too weak to prove anything.** Several could pass without the
+  behaviour, and one helper removed the dots from every email before searching the log for it. All
+  15 were rewritten.
+- **Two sessions could not run their own tests.** One could not reach the database, so its SQL had
+  never run. One could not open a socket, so its six end to end tests had never run for real. Both
+  said so. Both sets passed on the first real run, and I would not have known without running them.
+- **The first fix request to Codex changed nothing.** The resumed session had come back read-only.
+  It said so, and the request was sent again with write access.
+- **My own QA runs were wrong twice.** The first run of the scenarios talked to another program
+  that was listening on port 3000. Later a clean-up command stopped early and the run did not
+  start, so the old results were still on disk. The commit written in them gave it away.
+
+**What held**
+
+The contract-first split held again: four sessions built the stores, the ack side, the contact
+rules and the routes from one protocol page, and the first run of everything together was green on
+both stores. The review before the push found one more gap, in the books check. And the rule from
+the first build still stands: a green test run from a session that could not run the tests is a
+claim, not a result.

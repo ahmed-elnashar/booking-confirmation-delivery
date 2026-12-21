@@ -11,6 +11,8 @@ stateDiagram-v2
     IN_FLIGHT --> DELIVERED : ack accepted
     IN_FLIGHT --> PENDING : lease ends with no ack, or the send fails, wait for the backoff
     PENDING --> DELIVERED : late ack accepted
+    PENDING --> PENDING : contact changed, due now
+    IN_FLIGHT --> PENDING : contact changed, due now, the open send is not stopped
     DELIVERED --> [*]
 
     note right of PENDING

@@ -19,17 +19,20 @@ The brief left these open, so I chose:
    when the network carried it five times. This needs the device to remember the ids it has seen.
    The simulator keeps them in memory only: if it restarts while the server is still retrying, the
    guest sees that confirmation a second time. A real device app would keep them on disk.
+   Since change 1 there is one more case where the guest sees it twice, on two contacts: see
+   point 4 of the change 1 list below.
 3. **`GET /:code` is public, as the brief shows it, and it masks the guest contact**
    (`a***@example.com`). Whoever holds the code may see the booking, but not who the guest is.
 4. **The code is a secret that belongs to the guest.** It is not in the POST response (the brief),
    and also not in the delivery timeline and not in any line of the server's log: the request log
    prints `GET /a2b34` as `/[code]`.
-5. **One guest contact is one device.** `ana@example.com` is one inbox.
+5. **One guest contact is one device.** `ana@example.com` is one inbox, and so is `+201001234567`.
 6. **The server never gives up.** The brief says to keep trying until it is acknowledged. After 10
    attempts a delivery is flagged `stuck`, logged and counted in `/metrics`, and the retries go on.
 7. **`POST /bookings` is idempotent per `reservationId`.** The same reservation again gives `200`
    and the same booking, not a second code. The guest is compared ignoring case and outer spaces.
-   The same reservation with another guest gives `409`.
+   The same reservation with another guest gives `409`. Since change 1 the repeat is compared with
+   the contact the booking has now, and a repeat never changes the contact.
 8. **Codes are lowercase `a-z0-9`,** like `a2b34` in the brief. `GET /A2B34` works too. Codes do not
    expire.
 9. **"No database" is an in-memory store with a JSON file, and every store call is async.** A write
@@ -63,8 +66,9 @@ The brief left these open, so I chose:
     the simulator. A real phone has no such switch.
 18. **A booking is a `reservationId` and a guest contact, as in the brief's example.** Any other
     field in the body is ignored without an error. The guest is any text of 1 to 254 characters: it
-    is an address for the simulated channel, not checked as an email or a phone number. A
-    `reservationId` is 1 to 64 characters of `A-Z a-z 0-9 _ -`.
+    is an address for the simulated channel, not checked as an email or a phone number. That is
+    the body without a `channel`. With a `channel` the address is checked for it (change 1 below).
+    A `reservationId` is 1 to 64 characters of `A-Z a-z 0-9 _ -`.
 19. **`GET /:code` answers as soon as the booking exists,** also before the confirmation is
     delivered. The answer says how far the delivery is.
 20. **The delivery timeline is public, like the lookup.** `GET /bookings/:reservationId/delivery`
@@ -77,10 +81,52 @@ The brief left these open, so I chose:
 
 ## Change 1: SMS or email, and a contact change
 
-The requirement change left these open, so I chose:
+The requirement: "Guests can now receive the code by SMS or by email. If a guest changes their
+contact before they acknowledge, the code must go to the new contact only, and the guest must still
+never receive the same confirmation twice."
 
-1. **A `channel` that is not `"sms"` or `"email"` is refused with `400`,** also `null`. Before
-   change 1 a `channel` key in the body of `POST /bookings` was ignored like every unknown key, so
-   a client that sent one by accident now gets an error. I chose the error: a guest whose channel
-   was misspelled should not get a booking that silently has no channel. A body without the key
-   means what it always meant.
+It left these open, so I chose:
+
+1. **A contact is an address plus a channel, `sms` or `email`, and a booking has one contact at a
+   time.** "By SMS or by email" is read as one channel per booking, picked by the caller, not both
+   at once. A phone number must be in international form: a `+` and 7 to 15 digits, after spaces,
+   dashes, dots and brackets are removed. An email must look like `a@b.c` and is lowercased.
+2. **The old body still works and means what it meant.** `{ reservationId, guest }` without a
+   `channel` gives the same booking, the same stored record and the same answers as `v1.3`. A
+   store file or a database made by `v1.3` starts with no migration step.
+3. **"To the new contact only" means: once the change is saved, the server starts no send to the
+   old contact.** One send that was already started at that moment can still arrive there. It
+   cannot be called back. It ends within `SEND_TIMEOUT_MS` of its own start.
+4. **"Never twice" has one case I cannot close.** If the old contact had already shown the code
+   and its ack was lost or late, the server does not know it, and the new contact gets the code
+   too. The guest sees it on both. No design on the server side can stop this: the only thing that
+   would tell the server is the ack that did not arrive. What I do instead: the message id is the
+   same for every contact, so each device shows it at most once; the server stops at the first ack
+   that counts; and the case can be seen and counted (the books check counts copies on an old
+   contact, and QA scenario C15 counts the guests).
+5. **An ack for a send made before the last change does not count.** It can come from a stranger's
+   phone (the old number was a typo) or from the guest's other phone. The server cannot tell these
+   apart, and the guest asked for the new contact. So it is answered `204`, counted
+   (`ignoredAcks`, up to 100) and logged, and the delivery goes on to the new contact.
+6. **After the ack, a change to another contact is refused with `409`.** The code is delivered, and
+   sending it again would be "twice". A change to the contact the booking already has is `200` with
+   `changed: false`.
+7. **A change starts the wait and the `stuck` count again, but not the attempt numbers.** The new
+   contact has not failed yet, so its first send goes out at once and its backoff starts short.
+   `attempts` goes on, because it is the number of each send.
+8. **The contact change is a call of the booking system, with no access check,** like
+   `POST /bookings`. Whoever can call it can point a code that is not acknowledged yet at another
+   contact. In production both calls need a service key. See [NOT-BUILT.md](NOT-BUILT.md).
+9. **"Acknowledge" is still the simulated inbox calling back.** Both channels end in a simulated
+   inbox that calls `POST /acks`. Real SMS and real email have no such call. What I would expect
+   with a real provider, not checked against any provider's documents: for SMS the carrier's
+   delivery receipt, which means "the handset got it" and is not always sent; for email no receipt
+   at all, so the honest ack is the guest opening a link that carries the token. And a real phone
+   does not drop a repeat by its message id: that would have to happen at the provider.
+10. **A `channel` that is not `"sms"` or `"email"` is refused with `400`,** also `null`. Before
+    change 1 a `channel` key in the body of `POST /bookings` was ignored like every unknown key, so
+    a client that sent one by accident now gets an error. I chose the error: a guest whose channel
+    was misspelled should not get a booking that silently has no channel. A body without the key
+    means what it always meant.
+11. **The old contacts are not kept.** The delivery knows how many sends were made before the last
+    change, not where they went.

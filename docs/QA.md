@@ -1,23 +1,25 @@
 # QA
 
 Four layers: automated tests, scenarios against real processes, a chaos run with numbers, and
-walks through the two pages in a real browser. This page is the index. The raw evidence (logs, raw `curl` output, the
+walks through the two pages in a real browser. Section 6 is the same four layers for change 1 (SMS
+or email, and a contact change). This page is the index. The raw evidence (logs, raw `curl` output, the
 video, the Playwright trace) is kept outside the repository to keep it small.
 
 ## 1. Automated tests
 
-`npm test`: 370 tests, all green, about 10 seconds, when a Postgres is at hand
-(`TEST_DATABASE_URL`). Without one it is 341: the 29 tests of the Postgres store are skipped, the
-rest is the same. CI runs two jobs on every pull request: the default one with the `pg` package
+`npm test`: 472 tests, all green, about 17 seconds, when a Postgres is at hand
+(`TEST_DATABASE_URL`). Without one it is 429, in about 11 seconds: the 43 tests of the Postgres
+store are skipped, the rest is the same. These are the numbers of the branch `change-1`, commit `802aa15`. On `main` they
+were 370 and 341, and section 6 says what the 102 new tests cover. CI runs two jobs on every pull request: the default one with the `pg` package
 deleted, and an optional one with a Postgres service, which fails if any test is skipped.
 The server does not start without its secrets, so every scenario below runs with random ones.
 
 | Level | Files | Tests | What it covers |
 |---|---|---|---|
-| `test/unit` | 13 | 212 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
-| `test/integration` | 10 | 124 | The HTTP API of the server in one process, without sockets. |
-| `test/guest-sim` | 2 | 22 | The simulated device and its page. |
-| `test/e2e` | 3 | 12 | Server and simulator on real sockets, short real timings, no fake timers. |
+| `test/unit` | 14 | 274 | One module at a time: code generator, store, backoff, signing, dispatcher with a fake clock and a fake channel. |
+| `test/integration` | 12 | 156 | The HTTP API of the server in one process, without sockets. |
+| `test/guest-sim` | 2 | 24 | The simulated device and its page. |
+| `test/e2e` | 4 | 18 | Server and simulator on real sockets, short real timings, no fake timers. |
 
 ## 2. Backend scenarios against real processes
 
@@ -461,3 +463,381 @@ Found by running the real thing, after the unit tests and two code reviews were 
 | First real run of the console's live log | It showed a guest's email, inside the URL of the "device is online" call. The request log had had the same line since PR 2 | Fixed: the URL redaction now hides the contact in that path, for the log and for the stream |
 | Browser walk of the console, pass 1 | Lost clicks, a live log full of the console's own polling, a page 2,452 pixels high | All three fixed, then checked in pass 2 |
 | Review round 2 on PR 6, then a browser pass | Pressing Connect again started a second poller and a second stream. A mistyped token on a later press emptied the table | Fixed, then measured in a browser (pass 4) |
+
+## 6. Change 1: SMS or email, and a contact change
+
+Everything in this section was measured on code commit `802aa15` of the branch `change-1`. The commits
+after it change documents only.
+
+### Automated tests
+
+`npm test` on this branch: 472 tests with a Postgres at hand, 429 without (43 skipped, all of them
+for the Postgres store). On `main` it was 370 and 341. Change 1 added 102 tests and changed one
+line of one existing test (`test/unit/channel.test.ts`, line 46: the ack token in that test now
+carries the number of its send).
+
+| Level | Files | Tests | New | What the new ones cover |
+|---|---|---|---|---|
+| `test/unit` | 14 | 274 | 62 | The contact rules. The ack token with its send number, and the old format read as send 0. `changeContact` on all three stores (the same 10 cases on each, plus the file and Postgres ones). Backoff and `stuck` after a change. The books check. |
+| `test/integration` | 12 | 156 | 32 | The contact change route, the acks after a change (also A, B, A), the cap on ignored acks, the dispatcher and the "online" call after a change, the read routes and the ops views. One test reads the real log and every ops answer over one long story. |
+| `test/guest-sim` | 2 | 24 | 2 | The channel in the inbox item. |
+| `test/e2e` | 4 | 18 | 6 | Six stories on real sockets. One has 30 bookings with random device modes and one contact change each, with a fixed seed (`E6_SEED=<number>` tries another). |
+
+Two tests are about one moment in time, and each was checked by breaking the code:
+
+- **An ack and a contact change at the same moment** (I9): 100 rounds, each must end in exactly one
+  of the two allowed results. A second test holds the ack route between its read and its write,
+  lets a change in, and checks that the ack is then ignored.
+- **The contact change decides inside the store write** (I3b): a store whose read methods lie.
+  The route must answer from the real state and must not call any read method.
+
+Eight times I broke the code on purpose and saw a test fail: the ack decision on a value read
+before the write, the "online" call without its second look at the guest, the contact change
+route in three ways (the compare on a read before the write, the delivered check on a read before
+the write, no compare at all), a contact written into a log line, a contact printed in full by the
+books check, and the books check without the code compare on an old contact's copy.
+
+### Scenarios against real processes
+
+Same method as section 2: a fresh server and a fresh device simulator as two real processes, `curl`
+only, and the verdict is written by the checks. Run: commit `802aa15`, 2026-12-21 14:04:51 EET to 14:06:41 EET.
+Result: 15 of 15 PASS, 143 of 143 checks.
+
+| Scenario | Checks | Verdict |
+|---|---|---|
+| C01 SMS booking, happy path | 9 | PASS |
+| C02 The old body, unchanged | 10 | PASS |
+| C03 Bad contacts | 9 | PASS |
+| C04 Change while the old contact is unreachable | 11 | PASS |
+| C05 A late ack from the old contact is ignored | 10 | PASS |
+| C06 Known limit: the old contact had already shown the code | 10 | PASS |
+| C07 A, then B, then A again | 10 | PASS |
+| C08 A change after the ack | 10 | PASS |
+| C09 The same contact in another spelling | 10 | PASS |
+| C10 Acks made by hand, old and new | 11 | PASS |
+| C11 Restart after a change | 8 | PASS |
+| C12 An ack and a change at the same moment | 4 | PASS |
+| C13 A store file made by v1.3 | 10 | PASS |
+| C14 Postgres: a contact change with two server processes | 12 | PASS |
+| C15 The count of the two-contact case | 9 | PASS |
+
+### C01 SMS booking, happy path
+
+A booking with channel sms and a number typed with spaces is accepted. The number is stored cleaned, the code is delivered once to that device, the inbox item says sms, and the lookup shows the masked number with its channel. A repeat of the same request is answered 200.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| POST /bookings with channel sms | `202` | `202` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| the device of the cleaned number displayed | `1` | `1` | PASS |
+| the device received | `1` | `1` | PASS |
+| the inbox item says which channel | `sms` | `sms` | PASS |
+| the lookup shows the masked number and the channel | `+***01 sms` | `+***01 sms` | PASS |
+| a repeat with the cleaned number is the same contact | `200` | `200` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C02 The old body, unchanged
+
+A booking made with the body from before change 1 (no channel) works as before: 202, delivered once, and no channel key appears in the lookup, in the inbox item or in the stored records.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| POST /bookings with the old body | `202` | `202` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| device displayed | `1` | `1` | PASS |
+| the inbox item has no channel key | `false` | `false` | PASS |
+| the timeline has no change 1 keys | `false` | `false` | PASS |
+| the stored booking has no channel key | `false` | `false` | PASS |
+| the stored delivery has no change 1 keys | `false` | `false` | PASS |
+| the store file version is still 1 | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C03 Bad contacts
+
+A contact that is not valid for its channel is refused with 400 and nothing is stored: a number with letters, a national number without the plus, an email without @, an unknown channel. A contact change without a channel is 400. A contact change for an unknown reservation is 404. No answer repeats the contact.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| sms number with letters | `400` | `400` | PASS |
+| sms number without the plus | `400` | `400` | PASS |
+| email without @ | `400` | `400` | PASS |
+| unknown channel | `400` | `400` | PASS |
+| contact change without a channel | `400` | `400` | PASS |
+| contact change for an unknown reservation | `404` | `404` | PASS |
+| bookings stored | `0` | `0` | PASS |
+| error bodies that repeat the contact | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C04 Change while the old contact is unreachable
+
+The old contact (email) is offline, so two sends to it fail. The guest changes to an SMS number. From then on every send goes to the new contact: it is delivered there once, and the old contact gets nothing, also after it comes back online. The timeline says how many sends were made before the change.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| PUT /bookings/RC0401/contact | `200` | `200` | PASS |
+| changed | `true` | `true` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| new contact displayed | `1` | `1` | PASS |
+| new contact received | `1` | `1` | PASS |
+| old contact received, also after it came back | `0` | `0` | PASS |
+| at least 2 sends were made before the change | `yes` | `yes` | PASS |
+| exactly one send after the change | `1` | `1` | PASS |
+| the lookup shows the new contact, masked | `+***04 sms` | `+***04 sms` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C05 A late ack from the old contact is ignored
+
+The old contact gets the first send and acks it 2.5 s later. In between the guest changes to a new contact, which is offline. The late ack is answered but does not complete the delivery: the timeline counts it (ignoredAcks 1) and the server logs one line. The old contact gets no more sends. When the new contact comes online the code is delivered there.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| PUT /bookings/RC0501/contact | `200` | `200` | PASS |
+| not delivered by the old contact's ack | `yes` | `yes` | PASS |
+| ignoredAcks in the timeline | `1` | `1` | PASS |
+| log lines 'ack from an old contact ignored' | `1` | `1` | PASS |
+| old contact received, no send after the change | `1` | `1` | PASS |
+| delivered after the new contact came online | `DELIVERED` | `DELIVERED` | PASS |
+| new contact displayed | `1` | `1` | PASS |
+| old contact received at the end | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C06 Known limit: the old contact had already shown the code
+
+This scenario shows a limit, it does not hide it. The old contact shows the code but its ack is lost. Then the guest changes the contact. The server cannot know the code was already shown, so the new contact gets it too: the guest sees it on both, 2 in total, and the scenario expects 2. The delivery is completed by the new contact only.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| PUT /bookings/RC0601/contact | `200` | `200` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| old contact displayed (before the change) | `1` | `1` | PASS |
+| new contact displayed | `1` | `1` | PASS |
+| the guest saw the code this many times (the limit) | `2` | `2` | PASS |
+| same code on both | `yes` | `yes` | PASS |
+| old contact got no send after the change | `1` | `1` | PASS |
+| the timeline says sends were made before the change | `yes` | `yes` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C07 A, then B, then A again
+
+Contact A shows the code but its ack is lost. The guest changes to B, which is offline, then back to A. The message id never changes, so when the send after the change back reaches A, A's device knows the message and does not show it again. A displays it once, B gets nothing, and the ack of that last send completes the delivery.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| first change, A to B | `200` | `200` | PASS |
+| second change, B back to A | `200` | `200` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| A displayed | `1` | `1` | PASS |
+| A received the message again after the change back (received > 1) | `yes` | `yes` | PASS |
+| B received | `0` | `0` | PASS |
+| the message id is the same as at the start | `1f1db17e-62d5-471e-8ef8-ae4328f76bc3` | `1f1db17e-62d5-471e-8ef8-ae4328f76bc3` | PASS |
+| A holds one message | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C08 A change after the ack
+
+The code is already acknowledged. A change to another contact is refused with 409 already_delivered, nothing is sent to the other contact, and the booking keeps its contact. A change to the contact the booking already has is answered 200 with changed false.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| change to another contact after the ack | `409` | `409` | PASS |
+| error | `already_delivered` | `already_delivered` | PASS |
+| change to the same contact after the ack | `200` | `200` | PASS |
+| changed | `false` | `false` | PASS |
+| status in that answer | `delivered` | `delivered` | PASS |
+| the other contact received | `0` | `0` | PASS |
+| the booking keeps its contact | `a***@example.com` | `a***@example.com` | PASS |
+| A received | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C09 The same contact in another spelling
+
+A contact change to the number the booking already has, typed with spaces, is not a change: 200 with changed false, nothing is written, and the delivery goes on as it was. Same for an email in other capitals.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| sms: PUT with the same number, typed with spaces and brackets | `200` | `200` | PASS |
+| sms: changed | `false` | `false` | PASS |
+| email: PUT with the same address in other capitals | `200` | `200` | PASS |
+| email: changed | `false` | `false` | PASS |
+| sms: no contact change was recorded | `false` | `false` | PASS |
+| email: no contact change was recorded | `false` | `false` | PASS |
+| sms: delivered to the same device | `1` | `1` | PASS |
+| email: delivered to the same device | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C10 Acks made by hand, old and new
+
+After a contact change, an ack for a send made before the change does not complete the delivery, whatever its format: the token from before change 1 (no send number) and the numbered token of send 1 are both answered 204 and counted. A wrong token is 401 and is not counted. The numbered token of a send made after the change completes the delivery.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| old-format token after the change | `204` | `204` | PASS |
+| it did not complete the delivery | `yes` | `yes` | PASS |
+| ignoredAcks after it | `1` | `1` | PASS |
+| wrong token | `401` | `401` | PASS |
+| ignoredAcks after the wrong token | `1` | `1` | PASS |
+| numbered token of a send made before the change | `204` | `204` | PASS |
+| it did not complete the delivery either | `yes` | `yes` | PASS |
+| ignoredAcks after it | `2` | `2` | PASS |
+| numbered token of a send made after the change | `204` | `204` | PASS |
+| that one completes the delivery | `DELIVERED` | `DELIVERED` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C11 Restart after a change
+
+The contact is changed while nothing can be delivered, then the server is killed (kill -9). The change is in the store file. A new server on the same file sends to the new contact only: it is delivered there once and the old contact gets nothing.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| PUT /bookings/RC1101/contact before the crash | `200` | `200` | PASS |
+| the store file holds the new contact for the booking and the delivery | `true` | `true` | PASS |
+| delivered after the restart | `DELIVERED` | `DELIVERED` | PASS |
+| new contact displayed | `1` | `1` | PASS |
+| new contact received | `1` | `1` | PASS |
+| old contact received | `0` | `0` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C12 An ack and a change at the same moment
+
+20 rounds on real processes. In each round the old contact acks 400 ms after it got the message, and a contact change is fired around the same time. Each round must end in exactly one of two results. Ack first: delivered, and the change is refused with 409. Change first: the change is 200, the ack is ignored and counted, and the delivery is not completed by it. No round may end any other way. The exact proof of the rule is the automated test; this is the same thing over real HTTP.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| rounds that ended in a result that is not allowed | `0` | `0` | PASS |
+| rounds in total | `20` | `20` | PASS |
+| delivered equals the rounds the ack won | `2` | `2` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+In this run: the ack came first in 2 rounds, the change came first in 18, and 0 rounds ended any
+other way. The split depends on timing and differs from run to run. The rule is that the last
+number is 0. The exact proof is the automated test with 100 rounds (I9).
+
+### C13 A store file made by v1.3
+
+The server starts on a store file that the version before change 1 wrote (from scenario S14: one delivered booking, one pending). The old booking is still found by its code. The pending one gets a contact change and is delivered to the new contact. The check of the books says the file adds up, and its version is still 1.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| the server starts on the old file and finds the old booking by its code | `200` | `200` | PASS |
+| PUT on the pending booking | `200` | `200` | PASS |
+| changed | `true` | `true` | PASS |
+| delivery status | `DELIVERED` | `DELIVERED` | PASS |
+| new contact displayed | `1` | `1` | PASS |
+| sends made before the change are counted from the old file | `yes` | `yes` | PASS |
+| the check of the books on the file after the run (exit code) | `0` | `0` | PASS |
+| the file version | `1` | `1` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C14 Postgres: a contact change with two server processes
+
+Two server processes share one Postgres database, and both dispatchers run. Part 1: 6 bookings whose contact is offline, each changed through the server that did not take the booking. Every one is delivered once to its new contact, the old contacts get nothing, and both servers show the same contact. Part 2: the change arrives on one server while a send to the old contact is open: the delivery is completed by the new contact only. Needs a Postgres 17 on 127.0.0.1:55432 (container bcd-pg-test). The scenario makes a fresh database for the run.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| part 1: contact changes answered with changed true | `6` | `6` | PASS |
+| part 1: delivered | `7` | `7` | PASS |
+| part 1: new contacts that received and displayed exactly once | `6` | `6` | PASS |
+| part 1: messages received by the old contacts | `0` | `0` | PASS |
+| part 1: bookings for which both servers show the same masked new contact | `6` | `6` | PASS |
+| part 2: PUT on server B while server A's send is open | `200` | `200` | PASS |
+| part 2: delivery status on A and on B | `DELIVERED/DELIVERED` | `DELIVERED/DELIVERED` | PASS |
+| part 2: new contact displayed | `1` | `1` | PASS |
+| part 2: old contact got no send after the change | `1` | `1` | PASS |
+| confirmation code never appears in server B's log | `0` | `0` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+### C15 The count of the two-contact case
+
+40 bookings. The old contact of each has one of the five device modes, picked from a fixed seed. 400 ms after each booking its contact is changed to a new contact that is online. At the end every booking is delivered, every new contact that got the change shows its message once, and no device shows a message twice. The scenario then counts how often the guest ended with the code on two contacts. That number comes from this script's own mix of modes and its 400 ms wait. It shows that the case is counted. It is not a rate for real guests.
+
+| Check | Expected | Got | Result |
+|---|---|---|---|
+| delivered | `40` | `40` | PASS |
+| changed bookings whose new contact displayed the message exactly once | `26` | `26` | PASS |
+| bookings changed after the ack whose other contact got nothing | `14` | `14` | PASS |
+| devices whose displayed count differs from their inbox | `0` | `0` | PASS |
+| devices that show any message more than once | `0` | `0` | PASS |
+| shown on two contacts is not above the number changed | `yes` | `yes` | PASS |
+| every delivery with an ignored ack is one that was shown on two contacts | `yes` | `yes` | PASS |
+| confirmation code never appears in the server log | `0` | `0` | PASS |
+| no full contact appears in the server log | `0` | `0` | PASS |
+
+**How to read the count.** The script forces the case. It puts the old contact of each booking
+in one of the five device modes, picked from the fixed seed `20261221`: 7 `flaky`, 5 `lose-ack`, 11 `offline`, 9 `online`, 8 `slow-ack`.
+So 31 of the 40 old contacts are in a fault mode. Then it changes every contact 400 ms after its
+booking.
+
+- 26 of the 40 changes came before the ack and were accepted. The other 14 came after the ack and
+  were refused with `409`.
+- **In 13 of those 26 the old contact had already shown the code, so the guest saw it on both.**
+  By the mode of the old contact (bookings, changed before the ack, shown on both): `flaky` 7, 2, 0; `lose-ack` 5, 5, 5; `offline` 11, 11, 0; `online` 9, 0, 0; `slow-ack` 8, 8, 8.
+  So the 13 are the old contacts that take the message and then lose the ack or ack late.
+- Deliveries with a counted ignored ack: 0. The new contact was online and acked first, and an
+  ack for an old send that arrives after that is not counted (see [NOT-BUILT.md](NOT-BUILT.md)).
+
+This is not a rate for real guests. It is what this script produces with its own mix of faults and
+its 400 ms wait. It shows that the case exists, that every device still shows a message at most
+once, and that the case can be counted.
+
+### The older scenarios, again on this branch
+
+A copy of the 15 scenarios of section 2 (S01 to S15) was run against commit `802aa15`, to see that
+change 1 broke nothing: 15 of 15 PASS, 118 of 118 checks. The evidence of section 2 itself is
+unchanged and still from `e18e58a`.
+
+### The console in a real browser, while a contact changes
+
+The console page was not changed for change 1. This pass checks that it still tells the truth and
+leaks nothing. A browser (Chromium, driven with Playwright, 1440 by 900) had the console open while
+the story of C04 ran with `curl`: a booking by email to a device that is off, then a change to a
+phone number. Recorded as a 72.6 second video, with a Playwright trace of the rehearsal.
+
+| Check | Seen |
+|---|---|
+| The row's masked contact before and after the change | `a***@example.com`, then `+***67` |
+| Attempts just before the change, `sendsToOldContacts` after it, attempts at the end | 14, 14, 15: the count goes on, it does not start again |
+| The `stuck` flag | Set at attempt 10 while the email device was off. Empty after the change |
+| Final state of the row | `DELIVERED` |
+| The line in the live log | `contact changed reservationId=R-C1 attempts=14`. No contact, no code, no channel |
+| Full email, full phone number (4 spellings) and the code in the page text and the page source | 0 matches each |
+| Browser console errors, failed requests | 0 and 0 |
+| The devices at the end | The phone: received 1, displayed 1. The old email: received 0 |
+
+Two things the pass did not show, and one it found:
+
+- The change and the delivery were less than a second apart, so there is no frame with the new
+  mask and a state that is not yet `DELIVERED`.
+- The list of attempts in the detail panel was below the visible part of the panel and was not
+  scrolled into view.
+- The console shows no channel and neither of the two new counts. That is as built: see
+  [NOT-BUILT.md](NOT-BUILT.md).
+
+The tester's report listed six screenshots. Four of them were one and the same image, the final
+state. I kept one. Its first two takes of the video had the guest's email in a caption, so it
+recorded a third.
+
+### What QA found in change 1
+
+| Found by | What | Outcome |
+|---|---|---|
+| Reading the diff of the ack route | Half of the "is this ack for an old send" decision came from a value read before the store write. A contact change between the read and the write would have let the old contact's ack complete the delivery. The session's own tests were green | Fixed: the decision is made only inside the write. A new test holds the route in that window and fails without the fix |
+| Reading the diff of the Postgres store | `ALTER TABLE` ran on every start, which locks a live table against every other process | Fixed: only when a column is missing, with a test that a second start sends no `ALTER TABLE` |
+| First real run of the Postgres store tests | Nothing wrong: 405 of 405. The session that wrote the SQL could not reach a database, so this was its first run | |
+| Reading the first QA scripts | Several scenarios could pass without the behaviour, and a helper removed the dots from every email before it searched the log | All 15 rewritten |
+| First real run of the 15 scenarios | All failed | The scripts, not the server: another program on this machine was listening on port 3000 and answered. The scenarios now use their own ports and stop if a port is taken |
+| The report of the session that built the routes | The books check printed full contacts in its problem lines. True since `v1.3`, and now a phone number too | Fixed: masked, with a test over every kind of problem that names a device or a guest |
+| Debate review before the push | In the books check a copy on an old contact was counted as expected without comparing its code | Fixed: another code there is `device_code_mismatch`, with a test |
+| My own evidence run | A clean-up command stopped on a file pattern with no match, so the run did not start and the old results stayed on disk | Noticed because the commit in the results was the old one. Run again |
+| Scenario C15 | 8 old contacts acked late, after the new contact had completed the delivery. None of those acks was counted or logged | Not fixed. Listed under NOT BUILT |
+| The browser pass | Four of its six screenshots were the same image, and the first two takes of its video had the guest's email in a caption | One screenshot kept, third take used |

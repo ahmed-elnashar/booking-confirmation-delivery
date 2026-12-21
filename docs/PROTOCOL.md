@@ -436,7 +436,9 @@ When a message arrives at `POST /devices/:guest/inbox`:
    shows the message once, also when the old contact's device had shown it before.
 
 So: `received` = every arrival that was stored or matched a stored message, `displayed` = unique
-messages. The guest "sees" a confirmation exactly once when `displayed` counts it once.
+messages. The guest "sees" a confirmation exactly once when `displayed` counts it once. That is per
+device. After a contact change the same message can be shown once on each of two devices: the
+second limit in the section on the contact change.
 
 A device must remember the `messageId`s it has seen for as long as the server may retry. The
 simulator keeps them in memory only, so a restart of the simulator forgets them. A message that is
