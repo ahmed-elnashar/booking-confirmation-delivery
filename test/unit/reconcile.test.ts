@@ -282,6 +282,19 @@ describe('reconcile', () => {
       expect(result.counts).not.toHaveProperty('onOldContact');
     });
 
+    it('a copy on an old contact with another code is device_code_mismatch, not an expected copy', () => {
+      const snapshot = cleanSnapshot();
+      snapshot.deliveries[0] = delivery(1, { sendsToOldContacts: 1, attempts: 2 });
+      const devices = [
+        ...cleanDevices(),
+        device('old@example.com', [{ messageId: 'msg-1', confirmationCode: 'zzzzz' }]),
+      ];
+      const result = reconcile(snapshot, devices);
+      expect(kinds(result)).toEqual(['device_code_mismatch']);
+      expect(result.counts).not.toHaveProperty('onOldContact');
+      expect(JSON.stringify(result.problems)).not.toContain('zzzzz');
+    });
+
     it('a clean snapshot has no onOldContact key', () => {
       const result = reconcile(cleanSnapshot(), cleanDevices());
       expect(result.counts).not.toHaveProperty('onOldContact');

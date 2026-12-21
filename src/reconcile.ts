@@ -201,7 +201,12 @@ function checkDevices(
       if (delivery.guest !== device.guest) {
         // After a contact change the code was also sent to the old contact. That copy is expected.
         if ((delivery.sendsToOldContacts ?? 0) > 0) {
-          onOldContact += 1;
+          // A contact change never changes the code, so the old copy must show the same one.
+          if (item.confirmationCode !== delivery.confirmationCode) {
+            add('device_code_mismatch', item.messageId, 'the device shows another code than the store has');
+          } else {
+            onOldContact += 1;
+          }
           continue;
         }
         add(
