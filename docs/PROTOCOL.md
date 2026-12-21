@@ -89,7 +89,8 @@ What a change does, in one store write (`changeContact` in `src/types.ts`):
 - The `messageId` and the code stay the same. So a device that already has the message drops the
   repeat, also when the guest changes back to an earlier contact.
 - `attempts` goes on counting. It is the number of each send, so it never starts again.
-- `sendsToOldContacts` is set to `attempts`: every send up to that number was for an old contact.
+- `sendsToOldContacts` is set to `attempts`: every send up to that number was made before this
+  change, to a contact the booking had earlier.
 
 Two limits, said plainly:
 
@@ -102,7 +103,7 @@ Two limits, said plainly:
   this (`sendsToOldContacts`, `ignoredAcks`).
 
 An ack and a change that arrive at the same moment are two atomic store writes, and exactly one
-wins. Ack first: the change gets `409`. Change first: the ack is for a send to an old contact and
+wins. Ack first: the change gets `409`. Change first: the ack is for a send made before the change and
 is ignored.
 
 The route has no access check, like `POST /bookings`: the caller is the system that made the
@@ -149,9 +150,11 @@ holds the last 50 attempts: retries never stop, so the list is capped.
 Two more fields, each in the body only when it is above 0, so a booking whose contact never changed
 has the same body as before change 1:
 
-- `sendsToOldContacts`: the attempts with a number at or below it were sends to an old contact.
-- `ignoredAcks`: how many acks from an old contact were ignored. It tells the person on call that an
-  old contact answered, so it had the code. It stops at 100.
+- `sendsToOldContacts`: the attempts with a number at or below it were made before the last contact
+  change.
+- `ignoredAcks`: how many acks were ignored because they were for a send made before the last
+  contact change. It tells the person on call that a contact the booking had earlier got the code
+  and answered. It stops at 100.
 
 Neither holds a contact.
 
@@ -169,7 +172,7 @@ Request: `{ "messageId": "...", "ackToken": "..." }`
 |---|---|
 | Token is right, delivery was PENDING or IN_FLIGHT | `204`, the delivery becomes DELIVERED |
 | Token is right, delivery was already DELIVERED | `204`, nothing changes |
-| Token is right, but it is for a send to an old contact, delivery not DELIVERED yet | `204`, the delivery is **not** completed. `ignoredAcks` goes up by 1 and one line is logged |
+| Token is right, but it is for a send made before the last contact change, delivery not DELIVERED yet | `204`, the delivery is **not** completed. `ignoredAcks` goes up by 1 and one line is logged |
 | Token is wrong or missing | `401` `{ "error": "invalid_ack_token" }` |
 | Token is right but the message is unknown | `404` `{ "error": "not_found" }` |
 | Bad body | `400` `{ "error": "invalid_request", "message" }` |
@@ -177,14 +180,20 @@ Request: `{ "messageId": "...", "ackToken": "..." }`
 A late ack (the retry timer already fired) is accepted like any other.
 
 **Which send an ack is for.** The token carries the number of the send it came with (section 2).
-The ack is for an old contact when `sendsToOldContacts` is above 0 and the number in the token is at
-or below it. A token in the format from before change 1 has no number and counts as send 0.
+An ack is ignored when it is for a send made before the last contact change: `sendsToOldContacts`
+is above 0 and the number in the token is at or below it. A token in the format from before
+change 1 has no number and counts as send 0.
 
-- The answer is `204`, the same as for an ack that counts, so an old contact learns nothing from it.
+- The rule is about the send, not about who answers. After A, then B, then A again, a late ack for
+  the first send to A is ignored and counted, although A is the contact again: that send was made
+  before the last change. The send to A after the change back has a higher number, and its ack
+  completes the delivery. In the usual case the ignored ack comes from an old contact, and the log
+  line says so for short: `ack from an old contact ignored`.
+- The answer is `204`, the same as for an ack that counts, so the sender learns nothing from it.
 - The check and the count are one compare-and-set in the store, so they cannot disagree, and an ack
   cannot complete a delivery that a contact change has just moved.
-- `ignoredAcks` stops at 100 (`IGNORED_ACKS_LIMIT`). An old contact can repeat its ack without end,
-  and every count is a store write. After 100 the ack is still answered `204` and still logged, and
+- `ignoredAcks` stops at 100 (`IGNORED_ACKS_LIMIT`). Such an ack can be repeated without end, and
+  every count is a store write. After 100 the ack is still answered `204` and still logged, and
   nothing is written.
 - The log line holds the `messageId`, the `reservationId` and the two numbers, never a contact.
 
@@ -340,8 +349,8 @@ Body:
   device does not read the token, it sends it back as it got it.
 - The server still reads a token in the format from before change 1,
   `hex HMAC-SHA256("ack:" + messageId, key ACK_SECRET)`, as send 0. So a message that was on its way
-  during a deploy can still be acknowledged. Such a token completes a delivery only while no send
-  went to an old contact.
+  during a deploy can still be acknowledged. Such a token completes a delivery only while the contact
+  has not changed after a send.
 - What "acknowledge" means for a real SMS or email provider is not simulated. It is written down
   as an assumption in [ASSUMPTIONS.md](ASSUMPTIONS.md).
 - A `2xx` answer means only that the network carried the message. It is **not** the ack.

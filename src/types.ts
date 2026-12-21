@@ -81,13 +81,15 @@ export interface Delivery {
    */
   wokenAt?: number | null;
   /**
-   * The value of `attempts` at the last contact change. Missing or 0: no send ever went to an old
-   * contact. A send with a number at or below it was for an old contact, and its ack does not count.
+   * The value of `attempts` at the last contact change. Missing or 0: no send was made before a
+   * contact change. A send with a number at or below it was made before the last change, and its
+   * ack does not count, also when the guest has changed back to that contact since.
    * Backoff and the stuck rule count only the sends above it.
    */
   sendsToOldContacts?: number;
   /**
-   * How many valid acks were ignored because they were for a send to an old contact. Missing: none.
+   * How many valid acks were ignored because they were for a send made before the last contact
+   * change. Missing: none.
    * It stops at IGNORED_ACKS_LIMIT: later ones are still answered and logged, but nothing is written.
    */
   ignoredAcks?: number;
@@ -95,7 +97,7 @@ export interface Delivery {
 
 export const HISTORY_LIMIT = 50;
 
-/** An old contact can repeat its ack without end, and every count is a store write. So it stops here. */
+/** An ignored ack can be repeated without end, and every count is a store write. So it stops here. */
 export const IGNORED_ACKS_LIMIT = 100;
 
 export type CreateBookingResult =
