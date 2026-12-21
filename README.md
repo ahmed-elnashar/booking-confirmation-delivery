@@ -54,7 +54,9 @@ Made on `v1.3`, before change 1. Change 1 is described below.
 
 ## Change 1: SMS or email, and a contact change
 
-The branch `change-1` holds this change. It is a pull request against `main` and is not merged.
+The branch `change-1` holds this change. It is
+[pull request 8](https://github.com/ahmed-elnashar/booking-confirmation-delivery/pull/8) against
+`main` and is not merged.
 
 > Guests can now receive the code by SMS or by email. If a guest changes their contact before they
 > acknowledge, the code must go to the new contact only, and the guest must still never receive the

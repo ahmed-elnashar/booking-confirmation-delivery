@@ -874,6 +874,21 @@ What is not as it looks:
 - For about 7 seconds the live log shows the two addresses the server listens on, one of them the
   address of my laptop on my own local network (`192.168.x.x`). The first video shows the same line.
 
+### The branch on github.com
+
+After the push a headless browser opened the pages of the branch on github.com, once with a light
+and once with a dark colour scheme. The result was the same in both:
+
+| Page | Seen |
+|---|---|
+| The README of the branch | The Change 1 section is there. The clip's GIF is loaded (960 by 600, 405 pictures) and links to the mp4. The first video's GIF and the system diagram are loaded. 0 broken images |
+| `docs/diagrams.md` | 3 of 3 Mermaid diagrams drawn: one state diagram, two sequence diagrams. No error text |
+| `docs/DESIGN.md` | 2 of 2 Mermaid diagrams drawn. No error text |
+| The clip files as GitHub serves them | The same bytes as the local files (checksums equal) |
+
+One thing to know: the link on the GIF opens GitHub's page of the mp4 file. GitHub does not play an
+mp4 from a repo in the page. It offers the raw file. The first video behaves the same way.
+
 ### What QA found in change 1
 
 | Found by | What | Outcome |
@@ -888,3 +903,4 @@ What is not as it looks:
 | My own evidence run | A clean-up command stopped on a file pattern with no match, so the run did not start and the old results stayed on disk | Noticed because the commit in the results was the old one. Run again |
 | Scenario C15 | The slow old contacts acked late, after the new contact had completed the delivery. None of those acks was counted or logged | Fixed in part: such an ack now gets one log line, with two tests, and C15 checks it. It is still not counted. That part is under NOT BUILT |
 | The browser pass | Four of its six screenshots were the same image, and the first two takes of its video had the guest's email in a caption | One screenshot kept, third take used |
+| Debate review on the pull request | No findings. The main reviewer had no shell, so it read the changed files at the head and not the diff, and it ran nothing | Posted on the pull request. It weighs little. The proof is the runs: CI with 431 and 474 tests, the 30 scenarios, the tests broken on purpose |
